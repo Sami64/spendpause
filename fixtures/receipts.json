@@ -1,0 +1,92 @@
+{
+  "description": "Fictional receipts, SMS alerts, and checkout snippets for repeatable SpendPause checks",
+  "receipts": [
+    {
+      "id": "rcpt_makola_market_80",
+      "label": "Makola Fresh Mart GH₵80.00 (Bank debit)",
+      "sourceType": "sms",
+      "rawText": "Debit Alert: GHS 80.00 spent at Makola Fresh Mart on 2026-11-21 10:14 via Bank Card ending 4021. Ref: TXN-882104.",
+      "expected": {
+        "merchant": "Makola Fresh Mart",
+        "amountMinor": 8000,
+        "currency": "GHS",
+        "suggestedCategory": "Groceries"
+      }
+    },
+    {
+      "id": "rcpt_makola_duplicate_email",
+      "label": "Makola Fresh Mart GH₵80.00 (Duplicate email receipt)",
+      "sourceType": "email",
+      "rawText": "Receipt from Makola Fresh Mart\nDate: 2026-11-21\nItems: Fresh produce & staples\nTotal Paid: GH₵80.00\nRef: TXN-882104",
+      "expected": {
+        "merchant": "Makola Fresh Mart",
+        "amountMinor": 8000,
+        "currency": "GHS",
+        "suggestedCategory": "Groceries",
+        "matchesExistingRef": "TXN-882104"
+      }
+    },
+    {
+      "id": "rcpt_momo_bolt_35",
+      "label": "MTN MoMo payment GH₵35.00 (Transport)",
+      "sourceType": "sms",
+      "rawText": "Payment made for GHS 35.00 to Bolt Ride Accra. Current Balance: GHS 65.00. Fee was GHS 0.00. Transaction Id: 54901231.",
+      "expected": {
+        "merchant": "Bolt Ride Accra",
+        "amountMinor": 3500,
+        "currency": "GHS",
+        "suggestedCategory": "Transport"
+      }
+    },
+    {
+      "id": "rcpt_ecg_bill_300",
+      "label": "ECG Prepaid Electricity Bill GH₵300.00",
+      "sourceType": "email",
+      "rawText": "Electricity Company of Ghana (ECG) - Monthly Prepaid Top-Up\nAmount: GHS 300.00\nDue: 2026-11-28",
+      "expected": {
+        "merchant": "ECG Prepaid",
+        "amountMinor": 30000,
+        "currency": "GHS",
+        "suggestedCategory": "Bills & Utilities"
+      }
+    }
+  ],
+  "checkoutSamples": [
+    {
+      "id": "chk_wireless_earbuds_100",
+      "merchantName": "SpendPause Market",
+      "productTitle": "Studio Lite Wireless Earbuds",
+      "currency": "GHS",
+      "subtotalMinor": 9000,
+      "shippingMinor": 1000,
+      "discountMinor": 0,
+      "totalMinor": 10000,
+      "visibleSummaryText": "Order Summary\nStudio Lite Wireless Earbuds x1 - GH₵90.00\nStandard Delivery - GH₵10.00\nOrder Total: GH₵100.00",
+      "expectedCategory": "Shopping"
+    },
+    {
+      "id": "chk_canvas_sneakers_60",
+      "merchantName": "SpendPause Market",
+      "productTitle": "Everyday Canvas Sneakers",
+      "currency": "GHS",
+      "subtotalMinor": 6000,
+      "shippingMinor": 0,
+      "discountMinor": 0,
+      "totalMinor": 6000,
+      "visibleSummaryText": "Order Summary\nEveryday Canvas Sneakers x1 - GH₵60.00\nShipping: Free\nOrder Total: GH₵60.00",
+      "expectedCategory": "Shopping"
+    },
+    {
+      "id": "chk_ambiguous_total",
+      "merchantName": "SpendPause Market",
+      "productTitle": "Desk Lamp Bundle",
+      "currency": "GHS",
+      "subtotalMinor": null,
+      "shippingMinor": null,
+      "discountMinor": null,
+      "totalMinor": null,
+      "visibleSummaryText": "Order Summary\nDesk Lamp Bundle\nFinal total calculated at next step (estimated GH₵120 - GH₵145)",
+      "expectedCategory": "Shopping"
+    }
+  ]
+}

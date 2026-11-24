@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta property="og:site_name" content="SpendPause Market" />
+    <title>SpendPause Market — Checkout</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; background: #f8fafc; color: #0f172a; }
+      header { background: #0f172a; color: #fff; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; }
+      nav a { color: #cbd5e1; margin-left: 16px; text-decoration: none; font-size: 14px; }
+      main { max-width: 960px; margin: 28px auto; padding: 0 20px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 24px; }
+      .panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; }
+      .row { display: flex; justify-content: space-between; margin: 8px 0; font-size: 14px; }
+      .total { font-size: 20px; font-weight: 700; border-top: 1px solid #e2e8f0; padding-top: 12px; margin-top: 12px; }
+      .btn { background: #0f766e; color: #fff; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600; cursor: pointer; }
+      .btn.alt { background: #e2e8f0; color: #0f172a; }
+      input { width: 100%; padding: 9px 10px; border: 1px solid #cbd5e1; border-radius: 8px; margin-bottom: 10px; box-sizing: border-box; }
+    </style>
+  </head>
+  <body data-page-type="checkout">
+    <header>
+      <strong data-merchant-name>SpendPause Market</strong>
+      <nav>
+        <a href="product.html">Product Page</a>
+        <a href="checkout.html">Checkout (GH₵100)</a>
+        <a href="ambiguous-checkout.html">Ambiguous Total</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel payment-form" id="payment-form">
+        <h2>Payment Details (Demo Fixture)</h2>
+        <p style="font-size:13px;color:#475569;">SpendPause card must stay outside payment inputs.</p>
+        <label>Name on card<input type="text" value="Ama Mensah" /></label>
+        <label>Card number<input type="text" value="4242 •••• •••• 4242" /></label>
+        <button class="btn" id="place-order-btn" type="button">Place Order</button>
+      </section>
+
+      <aside>
+        <section class="panel order-summary" id="order-summary" data-spendpause-checkout="true">
+          <h2>Order Summary</h2>
+          <div class="row">
+            <span class="order-item-title" data-item-title>Studio Lite Wireless Earbuds</span>
+            <span class="order-subtotal" data-order-subtotal>GH₵90.00</span>
+          </div>
+          <div class="row">
+            <span>Delivery</span>
+            <span class="order-shipping" data-order-shipping>GH₵10.00</span>
+          </div>
+          <div class="row" id="discount-row" style="display:none;">
+            <span>Promo Discount</span>
+            <span class="order-discount" data-order-discount>-GH₵20.00</span>
+          </div>
+          <div class="row total">
+            <span>Order Total</span>
+            <span class="order-total" data-order-total>GH₵100.00</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+            <button class="btn alt" type="button" id="btn-express">Express Delivery (+GH₵15)</button>
+            <button class="btn alt" type="button" id="btn-promo">Apply GH₵20 Promo</button>
+            <button class="btn alt" type="button" id="btn-sneakers">Switch to GH₵60 Sneakers</button>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <script>
+      let subtotal = 90;
+      let shipping = 10;
+      let discount = 0;
+
+      function updateTotals() {
+        const total = Math.max(0, subtotal + shipping - discount);
+        document.querySelector('[data-order-subtotal]').textContent = `GH₵${subtotal.toFixed(2)}`;
+        document.querySelector('[data-order-shipping]').textContent = shipping === 0 ? 'GH₵0.00' : `GH₵${shipping.toFixed(2)}`;
+        document.getElementById('discount-row').style.display = discount > 0 ? 'flex' : 'none';
+        document.querySelector('[data-order-discount]').textContent = `-GH₵${discount.toFixed(2)}`;
+        document.querySelector('[data-order-total]').textContent = `GH₵${total.toFixed(2)}`;
+      }
+
+      document.getElementById('btn-express').addEventListener('click', () => {
+        shipping = 25;
+        updateTotals();
+      });
+
+      document.getElementById('btn-promo').addEventListener('click', () => {
+        discount = 20;
+        updateTotals();
+      });
+
+      document.getElementById('btn-sneakers').addEventListener('click', () => {
+        document.querySelector('[data-item-title]').textContent = 'Everyday Canvas Sneakers';
+        subtotal = 60;
+        shipping = 0;
+        discount = 0;
+        updateTotals();
+      });
+    </script>
+  </body>
+</html>

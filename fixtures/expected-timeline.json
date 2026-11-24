@@ -1,0 +1,68 @@
+{
+  "description": "Canonical SpendPause expected-balance timeline from SpendPause_Build_Plan.md",
+  "currency": "GHS",
+  "steps": [
+    {
+      "id": "step_1_onboarding",
+      "action": "Finish signup with Bank GH₵550, MoMo GH₵100, Cash GH₵50 and select None right now for bills",
+      "accounts": [
+        { "id": "acc_bank", "name": "Bank", "type": "bank", "openingBalanceMinor": 55000 },
+        { "id": "acc_momo", "name": "MoMo", "type": "momo", "openingBalanceMinor": 10000 },
+        { "id": "acc_cash", "name": "Cash", "type": "cash", "openingBalanceMinor": 5000 }
+      ],
+      "expectedTrackedTotalMinor": 70000,
+      "expectedTransactionCount": 0
+    },
+    {
+      "id": "step_2_receipt_draft_pending",
+      "action": "Open receipt draft for GH₵80 before confirmation",
+      "draftAmountMinor": 8000,
+      "expectedTrackedTotalMinor": 70000
+    },
+    {
+      "id": "step_3_receipt_confirmed",
+      "action": "Confirm GH₵80 receipt payment against Bank account",
+      "transactionAmountMinor": 8000,
+      "accountId": "acc_bank",
+      "expectedTrackedTotalMinor": 62000,
+      "expectedTransactionCount": 1
+    },
+    {
+      "id": "step_4_duplicate_attach",
+      "action": "Import duplicate GH₵80 alert and attach to existing confirmed payment",
+      "expectedTrackedTotalMinor": 62000,
+      "expectedTransactionCount": 1
+    },
+    {
+      "id": "step_5_checkout_check",
+      "action": "Reach GH₵100 checkout on enabled Chrome store or mobile Check a purchase",
+      "checkoutAmountMinor": 10000,
+      "expectedProjectedAfterPurchaseMinor": 52000,
+      "expectedTrackedTotalMinor": 62000
+    },
+    {
+      "id": "step_6_wait_24h",
+      "action": "Tap Wait 24 hours to pause the GH₵100 item",
+      "expectedTrackedTotalMinor": 62000,
+      "expectedPausedItemStatus": "waiting"
+    },
+    {
+      "id": "step_7_category_limit",
+      "action": "Shopping category has GH₵220 confirmed spend against GH₵250 monthly limit; check GH₵60 checkout",
+      "categoryLimitMinor": 25000,
+      "categorySpentMinor": 22000,
+      "expectedCategoryRemainingMinor": 3000,
+      "checkoutAmountMinor": 6000,
+      "expectedCategoryProjectedOverMinor": 3000
+    },
+    {
+      "id": "step_8_upcoming_bill",
+      "action": "GH₵300 bill due against GH₵585 tracked balance, then mark paid",
+      "trackedBeforeBillMinor": 58500,
+      "billAmountMinor": 30000,
+      "expectedProjectedAfterBillMinor": 28500,
+      "expectedTrackedAfterPayMinor": 28500,
+      "expectedBillStatus": "paid"
+    }
+  ]
+}

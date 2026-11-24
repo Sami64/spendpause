@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SpendPause Shared Contracts",
+  "type": "object",
+  "$defs": {
+    "CurrencyCode": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "InferenceSource": {
+      "type": "string",
+      "enum": ["ON_DEVICE", "IN_CLOUD", "MANUAL", "ONLINE_SEARCH"]
+    },
+    "PurchaseDraft": {
+      "type": "object",
+      "required": ["merchant", "amountMinor", "currency", "suggestedCategory", "inferenceSource", "status"],
+      "properties": {
+        "id": { "type": "string" },
+        "merchant": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "itemSummary": { "type": "string", "maxLength": 200 },
+        "amountMinor": { "type": "integer", "minimum": 0 },
+        "currency": { "$ref": "#/$defs/CurrencyCode" },
+        "suggestedCategory": { "type": "string", "maxLength": 60 },
+        "occurredAt": { "type": "string", "format": "date-time" },
+        "accountId": { "type": ["string", "null"] },
+        "inferenceSource": { "$ref": "#/$defs/InferenceSource" },
+        "modelName": { "type": ["string", "null"] },
+        "sourceHash": { "type": ["string", "null"] },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "status": { "type": "string", "enum": ["draft", "confirmed", "attached", "discarded"] }
+      }
+    },
+    "SanitizedCheckoutPayload": {
+      "type": "object",
+      "required": ["merchantName", "productTitle", "currency", "visibleSummaryText"],
+      "additionalProperties": false,
+      "properties": {
+        "merchantName": { "type": "string", "maxLength": 80 },
+        "productTitle": { "type": "string", "maxLength": 160 },
+        "currency": { "$ref": "#/$defs/CurrencyCode" },
+        "subtotalMinor": { "type": ["integer", "null"], "minimum": 0 },
+        "shippingMinor": { "type": ["integer", "null"], "minimum": 0 },
+        "discountMinor": { "type": ["integer", "null"], "minimum": 0 },
+        "totalMinor": { "type": ["integer", "null"], "minimum": 0 },
+        "visibleSummaryText": { "type": "string", "maxLength": 400 }
+      }
+    },
+    "BudgetCategorySummary": {
+      "type": "object",
+      "required": ["id", "name", "period", "spentMinor", "limitMinor"],
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 60 },
+        "period": { "type": "string", "enum": ["weekly", "monthly"] },
+        "periodKey": { "type": "string", "maxLength": 16 },
+        "spentMinor": { "type": "integer", "minimum": 0 },
+        "limitMinor": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "BudgetSummarySync": {
+      "type": "object",
+      "required": ["ownerUid", "sharingEnabled", "revision", "currency", "upcomingBillsTotalMinor", "categories", "updatedAt"],
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sharingEnabled": { "type": "boolean" },
+        "revision": { "type": "integer", "minimum": 1 },
+        "currency": { "$ref": "#/$defs/CurrencyCode" },
+        "trackedBalanceMinor": { "type": ["integer", "null"] },
+        "upcomingBillsTotalMinor": { "type": "integer", "minimum": 0 },
+        "projectedAfterBillsMinor": { "type": ["integer", "null"] },
+        "categories": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/BudgetCategorySummary" }
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "PausedPurchaseItem": {
+      "type": "object",
+      "required": ["id", "ownerUid", "title", "merchant", "amountMinor", "currency", "category", "status", "sourceClient", "inferenceSource", "createdAt", "remindAt", "updatedAt"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "merchant": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amountMinor": { "type": "integer", "minimum": 0 },
+        "currency": { "$ref": "#/$defs/CurrencyCode" },
+        "category": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["waiting", "bought", "dismissed"] },
+        "sourceClient": { "type": "string", "enum": ["mobile", "chrome"] },
+        "inferenceSource": { "$ref": "#/$defs/InferenceSource" },
+        "modelName": { "type": ["string", "null"], "maxLength": 80 },
+        "productUrl": { "type": ["string", "null"], "maxLength": 512 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "remindAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

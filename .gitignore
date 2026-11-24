@@ -1,0 +1,30 @@
+# Dependencies & builds
+node_modules/
+extension/dist/
+extension/node_modules/
+mobile/.dart_tool/
+mobile/build/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/ios/Pods/
+mobile/ios/.symlinks/
+mobile/android/.gradle/
+mobile/android/local.properties
+
+# Secrets & private debug credentials (NEVER commit App Check debug tokens)
+.env
+.env.local
+.env.*.local
+extension/src/config/firebase.local.ts
+extension/.env
+extension/.env.local
+mobile/lib/firebase_debug_config.local.dart
+firebase/.env
+firebase/debug-tokens.local.json
+
+# OS & logs
+.DS_Store
+*.log
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*

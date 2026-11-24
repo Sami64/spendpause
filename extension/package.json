@@ -1,0 +1,23 @@
+{
+  "name": "spendpause-extension",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SpendPause Chrome Extension with Firebase AI Logic hybrid inference (Gemini Nano + Cloud fallback)",
+  "scripts": {
+    "icons": "node scripts/generate-icons.mjs",
+    "build": "node scripts/generate-icons.mjs && node scripts/build.mjs",
+    "build:release": "SPENDPAUSE_RELEASE=1 node scripts/generate-icons.mjs && SPENDPAUSE_RELEASE=1 node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "firebase": "^12.11.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.320",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.0.0"
+  }
+}
