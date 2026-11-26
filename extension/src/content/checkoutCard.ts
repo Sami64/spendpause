@@ -9,7 +9,18 @@ let dismissedForFingerprint: string | null = null;
 let pendingDebounceTimer: number | null = null;
 let lastParsedCheck: ParsedPurchaseCheck | null = null;
 
-function createCardHost(anchorHint: string | null): HTMLElement {
+async function safeSendMessage(message: Record<string, unknown>): Promise<any> {
+  try {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
+      return null;
+    }
+    return await chrome.runtime.sendMessage(message);
+  } catch {
+    return null;
+  }
+}
+
+function createCardHost(anchorElement: HTMLElement | null): HTMLElement {
   const existing = document.getElementById(CARD_HOST_ID);
   if (existing) return existing;
 
@@ -17,22 +28,15 @@ function createCardHost(anchorHint: string | null): HTMLElement {
   host.id = CARD_HOST_ID;
   host.setAttribute('data-spendpause-widget', 'true');
 
-  // Anchor beside the order summary, never inside card/payment input forms
-  let mounted = false;
-  if (anchorHint) {
-    const summaryEl = document.querySelector<HTMLElement>(anchorHint);
-    if (summaryEl && summaryEl.parentElement) {
-      summaryEl.insertAdjacentElement('afterend', host);
-      mounted = true;
-    }
-  }
-
-  if (!mounted) {
+  if (anchorElement && anchorElement.isConnected && anchorElement.parentElement) {
+    anchorElement.insertAdjacentElement('afterend', host);
+  } else {
+    // Floating card stays above React/overflow:hidden layouts and out of payment fields
     host.style.position = 'fixed';
-    host.style.top = '20px';
+    host.style.bottom = '20px';
     host.style.right = '20px';
-    host.style.zIndex = '2147483640';
-    host.style.maxWidth = '360px';
+    host.style.zIndex = '2147483645';
+    host.style.maxWidth = '370px';
     document.body.appendChild(host);
   }
 
@@ -53,7 +57,7 @@ function escapeHtml(str: string): string {
 }
 
 function renderCard(params: {
-  anchorHint: string | null;
+  anchorElement: HTMLElement | null;
   loading?: boolean;
   parsed?: ParsedPurchaseCheck;
   impact?: BudgetImpactProjection | null;
@@ -61,20 +65,20 @@ function renderCard(params: {
   fingerprint: string;
 }): void {
   requestAnimationFrame(() => {
-    const host = createCardHost(params.anchorHint);
+    const host = createCardHost(params.anchorElement);
     const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
 
     const styles = `
-      :host { all: initial; display: block; margin-top: 14px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      :host { all: initial; display: block; margin-top: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
       .sp-card {
         background: #ffffff;
         border: 1px solid #cbd5e1;
         border-left: 4px solid #0f766e;
         border-radius: 12px;
-        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+        box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
         padding: 14px 16px;
         color: #0f172a;
-        max-width: 380px;
+        max-width: 370px;
       }
       .sp-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
       .sp-brand { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 14px; color: #0f766e; }
@@ -84,7 +88,7 @@ function renderCard(params: {
       }
       .sp-badge.cloud { background: #dbeafe; color: #1e40af; }
       .sp-badge.manual { background: #fef3c7; color: #92400e; }
-      .sp-close { background: none; border: none; color: #64748b; cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 4px; }
+      .sp-close { background: none; border: none; color: #64748b; cursor: pointer; font-size: 18px; line-height: 1; padding: 2px 4px; }
       .sp-item { font-size: 13px; color: #334155; margin-bottom: 6px; }
       .sp-impact { font-size: 18px; font-weight: 700; color: #0f172a; margin: 4px 0; }
       .sp-impact.warn { color: #b91c1c; }
@@ -235,7 +239,7 @@ function renderCard(params: {
       );
       if (!parsedManual) return;
 
-      const response = await chrome.runtime.sendMessage({
+      const response = await safeSendMessage({
         type: 'RECALCULATE_MANUAL_TOTAL',
         amountMinor: parsedManual.amountMinor,
         currency: parsedManual.currency,
@@ -253,7 +257,7 @@ function renderCard(params: {
         };
         lastParsedCheck = updatedParsed;
         renderCard({
-          anchorHint: params.anchorHint,
+          anchorElement: params.anchorElement,
           parsed: updatedParsed,
           impact: response.impact,
           fingerprint: params.fingerprint,
@@ -263,7 +267,7 @@ function renderCard(params: {
 
     shadow.getElementById('sp-wait-24h')?.addEventListener('click', async () => {
       const current = lastParsedCheck ?? parsed;
-      const response = await chrome.runtime.sendMessage({
+      const response = await safeSendMessage({
         type: 'PAUSE_ITEM_24H',
         title: current.productTitle,
         merchant: current.merchantName,
@@ -277,7 +281,7 @@ function renderCard(params: {
 
       if (response?.ok) {
         renderCard({
-          anchorHint: params.anchorHint,
+          anchorElement: params.anchorElement,
           parsed: current,
           impact,
           fingerprint: params.fingerprint,
@@ -291,14 +295,14 @@ function renderCard(params: {
     shadow.getElementById('sp-cheaper')?.addEventListener('click', async () => {
       const current = lastParsedCheck ?? parsed;
       renderCard({
-        anchorHint: params.anchorHint,
+        anchorElement: params.anchorElement,
         parsed: current,
         impact,
         fingerprint: params.fingerprint,
-        statusBanner: 'Searching online alternatives via Firebase AI Logic… Open SpendPause side panel to view sources.',
+        statusBanner: 'Searching online alternatives… Open SpendPause side panel to view sources.',
       });
 
-      await chrome.runtime.sendMessage({
+      await safeSendMessage({
         type: 'FIND_CHEAPER_OPTION',
         productTitle: current.productTitle,
         currency: current.currency,
@@ -308,21 +312,31 @@ function renderCard(params: {
   });
 }
 
-async function evaluateCurrentPage(): Promise<void> {
+async function evaluateCurrentPage(force = false): Promise<void> {
+  if (
+    window.location.protocol !== 'http:' &&
+    window.location.protocol !== 'https:'
+  ) {
+    return;
+  }
+  if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
+    return;
+  }
+
   const origin = window.location.origin;
-  const permissionRes = await chrome.runtime
-    .sendMessage({ type: 'GET_STORE_ENABLED', origin })
-    .catch(() => null);
+  const permissionRes = await safeSendMessage({ type: 'GET_STORE_ENABLED', origin });
 
   if (!permissionRes?.ok || !permissionRes.enabled) {
     removeCard();
     return;
   }
 
-  const detected: DetectedCheckout | null = detectCheckoutFromDocument(
-    document,
-    window.location.href
-  );
+  let detected: DetectedCheckout | null = null;
+  try {
+    detected = detectCheckoutFromDocument(document, window.location.href);
+  } catch {
+    return;
+  }
 
   if (!detected) {
     removeCard();
@@ -330,27 +344,26 @@ async function evaluateCurrentPage(): Promise<void> {
     return;
   }
 
-  if (dismissedForFingerprint === detected.fingerprint) {
+  if (!force && dismissedForFingerprint === detected.fingerprint) {
     return;
   }
 
-  if (lastCheckedFingerprint === detected.fingerprint) {
+  if (!force && lastCheckedFingerprint === detected.fingerprint) {
     return;
   }
 
   lastCheckedFingerprint = detected.fingerprint;
   renderCard({
-    anchorHint: detected.anchorSelectorHint,
+    anchorElement: detected.anchorElement,
     loading: true,
     fingerprint: detected.fingerprint,
   });
 
-  const result = await chrome.runtime
-    .sendMessage({
-      type: 'CHECK_PURCHASE',
-      payload: detected.payload,
-    })
-    .catch(() => null);
+  const result = await safeSendMessage({
+    type: 'CHECK_PURCHASE',
+    payload: detected.payload,
+    pageUrl: window.location.href,
+  });
 
   if (!result?.ok) {
     return;
@@ -363,7 +376,7 @@ async function evaluateCurrentPage(): Promise<void> {
   lastParsedCheck = parsed;
 
   renderCard({
-    anchorHint: detected.anchorSelectorHint,
+    anchorElement: detected.anchorElement,
     parsed,
     impact: result.impact ?? null,
     fingerprint: detected.fingerprint,
@@ -376,27 +389,44 @@ function scheduleEvaluation(): void {
   }
   pendingDebounceTimer = window.setTimeout(() => {
     pendingDebounceTimer = null;
-    void evaluateCurrentPage();
+    void evaluateCurrentPage(false);
   }, 350);
 }
 
-// Observe cart/shipping/promo changes without reacting to our own Shadow DOM host
-const observer = new MutationObserver((mutations) => {
-  const relevant = mutations.some((m) => {
-    const target = m.target as HTMLElement | null;
-    return !target?.closest?.(`#${CARD_HOST_ID}`);
-  });
-  if (relevant) {
-    scheduleEvaluation();
-  }
-});
+const spWin = window as unknown as {
+  __SPENDPAUSE_EVALUATE__?: (force?: boolean) => Promise<void>;
+};
 
-if (document.body) {
-  observer.observe(document.body, {
-    childList: true,
-    subtree: true,
-    characterData: true,
+if (!spWin.__SPENDPAUSE_EVALUATE__) {
+  const observer = new MutationObserver((mutations) => {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
+      observer.disconnect();
+      return;
+    }
+    const relevant = mutations.some((m) => {
+      const target = m.target as HTMLElement | null;
+      return !target?.closest?.(`#${CARD_HOST_ID}`);
+    });
+    if (relevant) {
+      scheduleEvaluation();
+    }
   });
+
+  if (document.body) {
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  }
+
+  spWin.__SPENDPAUSE_EVALUATE__ = async (force = false) => {
+    if (force) {
+      lastCheckedFingerprint = null;
+      dismissedForFingerprint = null;
+    }
+    await evaluateCurrentPage(force);
+  };
 }
 
-void evaluateCurrentPage();
+void spWin.__SPENDPAUSE_EVALUATE__(true);

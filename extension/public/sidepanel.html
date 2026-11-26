@@ -12,18 +12,58 @@
         <img src="icons/icon-48.png" alt="SpendPause logo" width="28" height="28" />
         <div>
           <h1>SpendPause</h1>
-          <p class="sp-subtitle">Hybrid AI Pre-Purchase Check</p>
+          <p class="sp-subtitle">Live Pre-Purchase Budget Check</p>
         </div>
       </div>
-      <span id="runtime-pill" class="pill">Checking runtime…</span>
+      <span id="runtime-pill" class="pill">Checking…</span>
     </header>
 
     <main class="sp-main">
-      <!-- Pairing & Auth -->
+      <!-- 1. LIVE ACTIVE CHECKOUT CHECK (auto-updates per tab, zero reload!) -->
+      <section class="card card-live" id="live-checkout-section">
+        <div class="row-between">
+          <h2>Active Checkout Check</h2>
+          <span id="live-source-pill" class="pill teal hidden"></span>
+        </div>
+        <p class="muted" id="active-store-label">Inspecting active tab…</p>
+        <div class="btn-row" id="store-controls-row">
+          <button id="btn-enable-store" class="btn primary">Enable &amp; check this store</button>
+          <button id="btn-check-now" class="btn secondary hidden">Re-check page</button>
+          <button id="btn-disable-store" class="btn ghost hidden">Disable store</button>
+        </div>
+        <div id="live-checkout-body" class="result-box hidden"></div>
+      </section>
+
+      <!-- 2. SYNCED BUDGET SUMMARY -->
+      <section class="card" id="summary-section">
+        <div class="row-between">
+          <h2>Your Budget Summary</h2>
+          <button id="btn-load-demo-snapshot" class="btn tiny">Load GH₵620 demo</button>
+        </div>
+        <div id="summary-content" class="muted">No budget summary paired yet.</div>
+      </section>
+
+      <!-- 3. PAUSED ITEMS -->
+      <section class="card" id="paused-section">
+        <h2>Paused Purchases (24h)</h2>
+        <div id="paused-list" class="muted">No paused items yet.</div>
+      </section>
+
+      <!-- 4. ONLINE ALTERNATIVES -->
+      <section class="card" id="search-section">
+        <div class="row-between">
+          <h2>Online Alternatives</h2>
+          <span class="pill blue">Online search</span>
+        </div>
+        <div id="search-results" class="muted">Tap "Find a cheaper option" during a checkout check to compare prices.</div>
+        <div id="search-suggestions-host"></div>
+      </section>
+
+      <!-- 5. MOBILE PAIRING -->
       <section class="card" id="auth-section">
-        <h2>Mobile Pairing (Firebase Auth)</h2>
+        <h2>Mobile Pairing</h2>
         <div id="auth-signed-out">
-          <p class="muted">Sign in with the same SpendPause account used on your phone to sync your opt-in budget summary and paused items.</p>
+          <p class="muted">Sign in with your SpendPause phone account to sync your opt-in budget summary and paused items.</p>
           <div class="field-group">
             <input id="auth-email" type="email" placeholder="Email address" autocomplete="email" />
             <input id="auth-password" type="password" placeholder="Password (6+ chars)" autocomplete="current-password" />
@@ -48,62 +88,29 @@
         <div id="auth-status" class="status-text"></div>
       </section>
 
-      <!-- Budget Summary -->
-      <section class="card" id="summary-section">
-        <div class="row-between">
-          <h2>Synced Budget Summary</h2>
-          <button id="btn-load-demo-snapshot" class="btn tiny">Load GH₵620 fixture</button>
+      <!-- 6. HYBRID AI RUNTIME & VERIFICATION TOOLS (Collapsible) -->
+      <details class="card" id="ai-section">
+        <summary class="details-summary">Firebase AI Logic Runtime &amp; Verification</summary>
+        <div style="margin-top:10px;">
+          <div class="kv-grid">
+            <div><span class="label">Prompt API / Nano:</span> <strong id="nano-status">Checking…</strong></div>
+            <div><span class="label">App Check:</span> <strong id="appcheck-status">Checking…</strong></div>
+          </div>
+          <label class="toggle-row">
+            <input type="checkbox" id="toggle-cloud-fallback" checked />
+            <span>Allow automatic cloud fallback (sanitized product &amp; price only)</span>
+          </label>
+          <div class="btn-row">
+            <button id="btn-prepare-nano" class="btn secondary">Prepare on-device model</button>
+            <button id="btn-run-fixture" class="btn primary">Run GH₵100 fixture</button>
+          </div>
+          <div class="btn-row">
+            <button id="btn-run-local-only" class="btn tiny">Test local-only (opt-out)</button>
+            <button id="btn-run-cloud-only" class="btn tiny">Test cloud + App Check</button>
+          </div>
+          <div id="fixture-result" class="result-box hidden"></div>
         </div>
-        <div id="summary-content" class="muted">No budget summary paired yet.</div>
-      </section>
-
-      <!-- Store Opt-In -->
-      <section class="card" id="store-section">
-        <h2>Store Checkout Access</h2>
-        <p class="muted" id="active-store-label">Inspecting active tab…</p>
-        <div class="btn-row">
-          <button id="btn-enable-store" class="btn primary">Enable on this store</button>
-          <button id="btn-disable-store" class="btn secondary">Disable on this store</button>
-        </div>
-      </section>
-
-      <!-- Hybrid AI Controls & Checkpoint 0 Verification -->
-      <section class="card" id="ai-section">
-        <h2>Firebase AI Logic Runtime</h2>
-        <div class="kv-grid">
-          <div><span class="label">Prompt API / Nano:</span> <strong id="nano-status">Checking…</strong></div>
-          <div><span class="label">App Check:</span> <strong id="appcheck-status">Checking…</strong></div>
-        </div>
-        <label class="toggle-row">
-          <input type="checkbox" id="toggle-cloud-fallback" checked />
-          <span>Allow automatic cloud fallback (sanitized product &amp; price only)</span>
-        </label>
-        <div class="btn-row">
-          <button id="btn-prepare-nano" class="btn secondary">Prepare on-device model</button>
-          <button id="btn-run-fixture" class="btn primary">Run GH₵100 fixture</button>
-        </div>
-        <div class="btn-row">
-          <button id="btn-run-local-only" class="btn tiny">Test local-only (opt-out)</button>
-          <button id="btn-run-cloud-only" class="btn tiny">Test cloud + App Check</button>
-        </div>
-        <div id="fixture-result" class="result-box hidden"></div>
-      </section>
-
-      <!-- Online Search Alternatives (Google Search Grounding) -->
-      <section class="card" id="search-section">
-        <div class="row-between">
-          <h2>Online Alternatives</h2>
-          <span class="pill blue">Online search</span>
-        </div>
-        <div id="search-results" class="muted">Tap "Find a cheaper option" on any checkout card to compare offers using Google Search grounding.</div>
-        <div id="search-suggestions-host"></div>
-      </section>
-
-      <!-- Paused Items -->
-      <section class="card" id="paused-section">
-        <h2>Paused Purchases (24h)</h2>
-        <div id="paused-list" class="muted">No paused items yet.</div>
-      </section>
+      </details>
     </main>
 
     <script type="module" src="sidepanel.js"></script>

@@ -188,16 +188,21 @@ export async function prepareOnDeviceModel(
 
 function buildCheckoutPrompt(payload: SanitizedCheckoutPayload): string {
   return [
-    'Extract structured purchase check fields from this sanitized checkout summary.',
-    'Return ONLY valid JSON with keys: productTitle (string), merchantName (string), amountMinor (integer minor units or null if uncertain/range), currency (3-letter ISO code like GHS), suggestedCategory (one of: Groceries, Shopping, Transport, Dining, Bills & Utilities, Health, Entertainment, Other), confidence (number 0..1).',
+    'Extract structured purchase check fields from ONLY the Visible summary below.',
+    'Return ONLY valid JSON with keys: productTitle (string), merchantName (string), amountMinor (integer minor units or null if uncertain/range), currency (3-letter ISO code), suggestedCategory (one of: Groceries, Shopping, Transport, Dining, Bills & Utilities, Health, Entertainment, Other), confidence (number 0..1).',
     'Rules:',
-    '- Convert major currency amounts to integer minor units (e.g., GH₵100.00 -> 10000, GH₵60 -> 6000).',
+    '- Read the exact Order Total from the Visible summary and convert major units to integer minor units by multiplying by 100 (remove decimal point).',
+    '- Use "Shopping" for retail items such as electronics, consoles, earbuds, headphones, clothing, shoes, home goods, and general e-commerce orders.',
+    '- Use "Entertainment" only for streaming subscriptions, movies, concerts, or digital-only tickets.',
     '- If the total is a range or says calculated later, set amountMinor to null and confidence <= 0.4.',
-    '- Never invent numbers not present in the summary.',
+    '- NEVER invent, guess, or copy numbers not explicitly written in the Visible summary.',
     '',
     `Merchant: ${payload.merchantName}`,
     `Product: ${payload.productTitle}`,
     `Currency hint: ${payload.currency}`,
+    payload.totalMinor !== null
+      ? `Detected DOM Order Total (minor units): ${payload.totalMinor}`
+      : 'Detected DOM Order Total: unknown',
     `Visible summary:\n${payload.visibleSummaryText}`,
   ].join('\n');
 }
@@ -355,15 +360,29 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
         : sanitized.currency;
 
     let amountMinor: number | null = sanitized.totalMinor;
-    if (
+    const llmAmount =
       typeof parsed?.amountMinor === 'number' &&
       Number.isFinite(parsed.amountMinor) &&
       parsed.amountMinor >= 0
-    ) {
-      amountMinor = Math.round(parsed.amountMinor);
-    }
-    if (sanitized.totalMinor === null && (typeof parsed?.confidence === 'number' ? parsed.confidence : 0) < 0.6) {
-      amountMinor = null;
+        ? Math.round(parsed.amountMinor)
+        : null;
+
+    // Validate the extracted order total:
+    // 1. If the DOM deterministically extracted an exact total, prefer it over a mismatched
+    //    or hallucinated LLM amount (prevents small on-device models from misreading digits).
+    // 2. If DOM total was null, only accept llmAmount when its digits appear in the visible summary.
+    if (sanitized.totalMinor !== null) {
+      amountMinor = sanitized.totalMinor;
+    } else if (llmAmount !== null) {
+      const majorWhole = String(Math.floor(llmAmount / 100));
+      const majorExact = (llmAmount / 100).toFixed(2);
+      const summaryNormalized = sanitized.visibleSummaryText.replace(/,/g, '');
+      const appearsInSummary =
+        summaryNormalized.includes(majorExact) ||
+        summaryNormalized.includes(majorWhole);
+      const confidenceVal =
+        typeof parsed?.confidence === 'number' ? parsed.confidence : 0;
+      amountMinor = appearsInSummary && confidenceVal >= 0.6 ? llmAmount : null;
     }
 
     const rawCategory =
@@ -482,6 +501,10 @@ export async function findCheaperOptionsWithSearch(params: {
       modelName: SEARCH_GROUNDING_MODEL,
     };
   } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const friendlyError = rawMsg.includes('[429')
+      ? 'Google Search grounding quota is unavailable on the Spark free tier. Tap Retry after enabling Blaze billing.'
+      : 'Online search is temporarily unavailable. Please tap Retry.';
     return {
       query,
       summaryText: '',
@@ -490,10 +513,7 @@ export async function findCheaperOptionsWithSearch(params: {
       inferenceSource: 'ONLINE_SEARCH',
       sourceLabel: 'Online search',
       modelName: SEARCH_GROUNDING_MODEL,
-      errorMessage:
-        err instanceof Error
-          ? err.message
-          : 'Online search is temporarily unavailable. Please retry.',
+      errorMessage: friendlyError,
     };
   }
 }

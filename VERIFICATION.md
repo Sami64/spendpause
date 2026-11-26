@@ -6,7 +6,7 @@ This document records verified runtime checks, automated test outputs, and remai
 
 | Platform / Target | SDK & Model Configuration | App Check | On-Device Offline Check | Cloud Fallback Online Check | Status |
 |---|---|---|---|---|---|
-| **Chrome Extension (Desktop)** | `firebase` v12.11 (`@firebase/ai` v2.16.0) · Local: Chrome Prompt API (`Gemini Nano`) · Cloud: `gemini-3.5-flash-lite` | Registered Debug Token (private, gitignored) — **Verified live token issuance** | **Pending interactive Chrome check**: Load `extension/dist/` in Chrome 158, enable `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`, click **Prepare on-device model**, disconnect network, run GH₵100 fixture | **Verified live** against `spendpause-gh` (`InferenceMode.PREFER_ON_DEVICE` -> `inferenceSource: in_cloud`, `amountMinor: 10000`, `GHS`, `Shopping`, GH₵620 -> GH₵520) | Built (`extension/dist/`), typechecked, unit-tested, cloud fallback + App Check + Firestore sync verified live |
+| **Chrome Extension (Desktop)** | `firebase` v12.11 (`@firebase/ai` v2.16.0) · Local: Chrome 158 Prompt API (`gemini-nano`) · Cloud: `gemini-3.5-flash-lite` | Registered Debug Token (private, gitignored) — **Verified active (`Active (debug)`) + enforced on `spendpause-gh`** | **Verified in Chrome 158 Side Panel** (`Prompt API / Nano: available (offline ready)` · `Inference Source: On-device AI (ON_DEVICE · gemini-nano)` · `Studio Lite Wireless Earbuds`, `GH₵100 (GHS)` → `GH₵520 after purchase`) | **Verified live** against `spendpause-gh` (`InferenceMode.PREFER_ON_DEVICE` -> `inferenceSource: in_cloud`, `amountMinor: 10000`, `GHS`, `Shopping`, GH₵620 -> GH₵520) | **Qualifying platform verified** (both on-device Gemini Nano & cloud fallback with App Check) |
 | **Android (Flutter + Kotlin)** | Firebase BoM `35.2.0`, `firebase-ai:18.2.0`, `firebase-ai-ondevice:16.0.0-beta08` · Local: AICore `OnDeviceModelOption.PREVIEW` (Gemini Nano 4) · Cloud: `gemini-3.5-flash-lite` | `DebugAppCheckProviderFactory` (debug) / Play Integrity (release) | **Requires physical supported Android device** (Pixel 9+ with AICore Developer Preview enrolled) | **Requires physical Android device or emulator** with registered Android debug token | **`flutter build apk --debug` succeeded** (`app-debug.apk`), `flutter analyze` 0 issues, 7/7 Flutter tests pass |
 | **iOS (Flutter + Swift)** | `FirebaseAILogic` via FlutterFire SPM (`firebase_ai` / `firebase-ios-sdk`) · Local: `FirebaseAI.SystemLanguageModel.default` (Apple Foundation Models) + Apple Vision OCR · Cloud: `gemini-3.5-flash-lite` | `AppCheckDebugProviderFactory` (debug) / App Attest (release) | **Requires physical Apple Intelligence–enabled iPhone** (iOS 26+/27) | **Requires iOS Simulator or physical iPhone** with registered iOS debug token | **`flutter build ios --simulator --no-codesign` succeeded** (`Runner.app`, `com.spendpause.app`), `flutter analyze` 0 issues, 7/7 Flutter tests pass |
 
@@ -34,8 +34,16 @@ This document records verified runtime checks, automated test outputs, and remai
   ```
 - **Privacy Guard Verification**:
   - Verified `@firebase/ai` v2.16 skips `ChromeAdapter` when `globalThis.LanguageModel` is absent; added explicit local-readiness guard in `extension/src/ai/hybridAiService.ts` so `ONLY_ON_DEVICE` / cloud opt-out NEVER triggers a network call.
-- **Pending Hardware / Interactive Checks**:
-  - [ ] Chrome 158 offline Gemini Nano run via Side Panel (`extension/dist/`) after enabling `#prompt-api-for-gemini-nano-multimodal-input`.
+- **Chrome 158 On-Device Gemini Nano Evidence (2026-11-24)**:
+  - Browser: Google Chrome `158.0.8127.36` on macOS 27.2.1 (arm64), unpacked extension `extension/dist/` (`SpendPause 1.0.0`).
+  - Side Panel diagnostics: `Prompt API / Nano: available (offline ready)`, `App Check: Active (debug)`.
+  - GH₵100 fixture result against GH₵620 tracked summary:
+    - Product: `Studio Lite Wireless Earbuds`
+    - Parsed Amount: `GH₵100 (GHS)`
+    - Inference Source: **`On-device AI (ON_DEVICE · gemini-nano)`**
+    - Budget Impact: **`GH₵520 after purchase`** (matches cloud fallback math identically).
+- **Pending Hardware Checks**:
+  - [ ] Capture Chrome 158 offline screenshot (with Wi-Fi disconnected) for Devpost demo video/submission.
   - [ ] Physical Android (Nano 4 AICore) offline + online fallback capture.
   - [ ] Physical iPhone (Apple Intelligence) offline + online fallback capture.
 

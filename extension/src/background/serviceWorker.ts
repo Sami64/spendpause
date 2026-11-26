@@ -12,7 +12,6 @@ import {
   isOriginEnabled,
   refreshBudgetSummaryFromFirestore,
   savePausedPurchaseItem,
-  setOriginEnabled,
 } from '../sync/firebaseSync';
 
 // Open Side Panel when user clicks extension action icon
@@ -24,38 +23,46 @@ chrome.runtime.onInstalled.addListener(async () => {
   await getPreferences();
 });
 
+async function injectIntoTab(tabId: number, url: string): Promise<void> {
+  if (!url.startsWith('http://') && !url.startsWith('https://')) return;
+  try {
+    const origin = new URL(url).origin;
+    const enabled = await isOriginEnabled(origin);
+    if (!enabled) return;
+    if (!origin.startsWith('http://localhost') && !origin.startsWith('http://127.0.0.1')) {
+      const hasPerm = await chrome.permissions.contains({ origins: [`${origin}/*`] });
+      if (!hasPerm) return;
+    }
+    await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      files: ['content.js'],
+    });
+  } catch {
+    // Ignore restricted chrome:// or cross-origin sandboxed frames
+  }
+}
+
+// Automatically inject the checkout card on navigation & SPA URL updates for enabled stores
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if ((changeInfo.status === 'complete' || changeInfo.url) && tab.url) {
+    await injectIntoTab(tabId, tab.url);
+  }
+});
+
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab.url) {
+      await injectIntoTab(tabId, tab.url);
+    }
+  } catch {
+    // Tab may have closed
+  }
+});
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message.type !== 'string') {
     return false;
-  }
-
-  // Rule #20: chrome.permissions.request must be called before any await
-  if (message.type === 'REQUEST_STORE_PERMISSION') {
-    const origin = String(message.origin || '');
-    if (!origin.startsWith('http://') && !origin.startsWith('https://')) {
-      sendResponse({ ok: false, error: 'Invalid origin' });
-      return false;
-    }
-    const pattern = `${origin}/*`;
-    chrome.permissions.request({ origins: [pattern] }, (granted) => {
-      (async () => {
-        if (granted) {
-          await setOriginEnabled(origin, true);
-          if (typeof message.tabId === 'number') {
-            try {
-              await chrome.scripting.executeScript({
-                target: { tabId: message.tabId },
-                files: ['content.js'],
-              });
-            } catch (err) {
-              console.warn('Script injection after permission grant:', err);
-            }
-          }
-        }
-        sendResponse({ ok: granted });
-      })();
-    });
-    return true;
   }
 
   (async () => {
@@ -63,8 +70,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       switch (message.type) {
         case 'GET_STORE_ENABLED': {
           const origin = String(message.origin || '');
-          const enabled = await isOriginEnabled(origin);
+          let enabled = await isOriginEnabled(origin);
+          if (!enabled && sender.tab?.url) {
+            try {
+              const tabOrigin = new URL(sender.tab.url).origin;
+              enabled = await isOriginEnabled(tabOrigin);
+            } catch {
+              // ignore invalid URL
+            }
+          }
           sendResponse({ ok: true, enabled });
+          return;
+        }
+
+        case 'INJECT_ACTIVE_TAB': {
+          const tabId = Number(message.tabId);
+          const url = String(message.url || '');
+          if (Number.isFinite(tabId) && url) {
+            await injectIntoTab(tabId, url);
+          }
+          sendResponse({ ok: true });
           return;
         }
 
@@ -99,6 +124,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                   suggestedCategory: parsed.suggestedCategory,
                 })
               : null;
+
+          // Broadcast live checkout result to the Side Panel immediately
+          if (sender.tab?.id !== undefined) {
+            await chrome.storage.local.set({
+              spendpause_live_checkout: {
+                tabId: sender.tab.id,
+                url: message.pageUrl || sender.tab.url || '',
+                checkedAt: new Date().toISOString(),
+                parsed,
+                impact,
+              },
+            });
+          }
 
           sendResponse({ ok: true, parsed, impact, summary });
           return;
@@ -166,7 +204,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             try {
               await chrome.sidePanel.open({ windowId: sender.tab.windowId });
             } catch {
-              // Opening sidePanel may require direct user gesture; fallback still saves result
+              // Opening sidePanel may require direct user gesture
             }
           }
           sendResponse({ ok: true, searchResult });

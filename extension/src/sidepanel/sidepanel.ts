@@ -8,8 +8,10 @@ import {
 import { calculateBudgetImpact } from '../core/budgetMath';
 import { formatMinorUnits } from '../core/money';
 import type {
+  BudgetImpactProjection,
   BudgetSummarySync,
   OnlineAlternativesResult,
+  ParsedPurchaseCheck,
   PausedPurchaseItem,
 } from '../core/types';
 import {
@@ -19,6 +21,7 @@ import {
   getStoredAuthProfile,
   isOriginEnabled,
   refreshBudgetSummaryFromFirestore,
+  savePausedPurchaseItem,
   savePreferences,
   setCachedBudgetSummary,
   setOriginEnabled,
@@ -38,6 +41,14 @@ const FIXTURE_CHECKOUT_PAYLOAD = {
     'Order Summary\nStudio Lite Wireless Earbuds x1 - GH₵90.00\nStandard Delivery - GH₵10.00\nOrder Total: GH₵100.00',
 };
 
+interface LiveCheckoutSnapshot {
+  tabId: number;
+  url: string;
+  checkedAt: string;
+  parsed: ParsedPurchaseCheck;
+  impact: BudgetImpactProjection | null;
+}
+
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
   if (!el) throw new Error(`Missing element #${id}`);
@@ -50,6 +61,11 @@ function escapeHtml(text: string): string {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
+}
+
+async function getActiveTab(): Promise<chrome.tabs.Tab | null> {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab ?? null;
 }
 
 async function renderAuthState(): Promise<void> {
@@ -73,7 +89,7 @@ async function renderBudgetSummary(): Promise<void> {
 
   if (!summary) {
     container.innerHTML =
-      '<p class="muted">No budget summary paired yet. Sign in on mobile and enable summary sharing, or load the GH₵620 fixture for verification.</p>';
+      '<p class="muted">No budget summary paired yet. Open SpendPause mobile → Pairing (top-right) → enable sharing, or click <strong>Load GH₵620 demo</strong>.</p>';
     return;
   }
 
@@ -118,6 +134,174 @@ async function renderBudgetSummary(): Promise<void> {
     )}</div>
     ${categoriesHtml ? `<div style="margin-top:8px;">${categoriesHtml}</div>` : ''}
   `;
+}
+
+async function renderLiveCheckoutCard(): Promise<void> {
+  const tab = await getActiveTab();
+  const label = byId('active-store-label');
+  const enableBtn = byId('btn-enable-store');
+  const checkNowBtn = byId('btn-check-now');
+  const disableBtn = byId('btn-disable-store');
+  const body = byId('live-checkout-body');
+  const sourcePill = byId('live-source-pill');
+
+  if (!tab?.url || (!tab.url.startsWith('http://') && !tab.url.startsWith('https://'))) {
+    label.textContent = 'Open a store checkout tab (e.g. Amazon, Microsoft, or Sample Store) to see live budget checks here.';
+    enableBtn.classList.add('hidden');
+    checkNowBtn.classList.add('hidden');
+    disableBtn.classList.add('hidden');
+    body.classList.add('hidden');
+    sourcePill.classList.add('hidden');
+    return;
+  }
+
+  const origin = new URL(tab.url).origin;
+  const enabled = await isOriginEnabled(origin);
+  const isLocal = origin.startsWith('http://localhost') || origin.startsWith('http://127.0.0.1');
+  const hasPerm = isLocal
+    ? true
+    : await chrome.permissions.contains({ origins: [`${origin}/*`] });
+
+  if (!enabled || !hasPerm) {
+    label.textContent = `${origin} — Click below to grant store access and check this checkout live (no page reload needed).`;
+    enableBtn.classList.remove('hidden');
+    checkNowBtn.classList.add('hidden');
+    disableBtn.classList.add('hidden');
+    body.classList.add('hidden');
+    sourcePill.classList.add('hidden');
+    return;
+  }
+
+  label.textContent = `${origin} — Active (live checkout detection)`;
+  enableBtn.classList.add('hidden');
+  checkNowBtn.classList.remove('hidden');
+  disableBtn.classList.remove('hidden');
+
+  const stored = await chrome.storage.local.get('spendpause_live_checkout');
+  const live = stored.spendpause_live_checkout as LiveCheckoutSnapshot | undefined;
+
+  if (!live || live.tabId !== tab.id) {
+    sourcePill.classList.add('hidden');
+    body.classList.remove('hidden');
+    body.innerHTML =
+      '<div class="muted" style="margin:0;">No checkout order total detected on this tab yet. Navigate to checkout or click <strong>Re-check page</strong>.</div>';
+    return;
+  }
+
+  // Recompute impact live against latest synced budget summary!
+  const summary = await getCachedBudgetSummary();
+  const parsed = live.parsed;
+  const impact =
+    parsed.amountMinor !== null
+      ? calculateBudgetImpact({
+          summary,
+          purchaseAmountMinor: parsed.amountMinor,
+          purchaseCurrency: parsed.currency,
+          suggestedCategory: parsed.suggestedCategory,
+        })
+      : null;
+
+  sourcePill.classList.remove('hidden');
+  sourcePill.textContent = parsed.sourceLabel;
+  sourcePill.className =
+    parsed.inferenceSource === 'IN_CLOUD'
+      ? 'pill blue'
+      : parsed.inferenceSource === 'MANUAL'
+        ? 'pill amber'
+        : 'pill teal';
+
+  let headline = '';
+  if (parsed.amountMinor === null) {
+    headline = '<div class="big-amount">Total uncertain</div>';
+  } else if (impact?.hasBudgetSummary && impact.projectedAfterPurchaseMinor !== null) {
+    const colorStyle = impact.projectedAfterPurchaseMinor < 0 ? 'color:#b91c1c;' : 'color:#0f766e;';
+    headline = `<div class="big-amount" style="${colorStyle}">${escapeHtml(
+      formatMinorUnits(impact.projectedAfterPurchaseMinor, impact.currency)
+    )} after purchase</div>`;
+  } else {
+    headline = `<div class="big-amount">${escapeHtml(
+      formatMinorUnits(parsed.amountMinor, parsed.currency)
+    )}</div>`;
+  }
+
+  const categoryNote = impact?.matchedCategory
+    ? impact.matchedCategory.overLimitByMinor > 0
+      ? `<div style="color:#b91c1c;font-weight:600;margin:4px 0;">${escapeHtml(
+          impact.matchedCategory.name
+        )}: ${escapeHtml(
+          formatMinorUnits(impact.matchedCategory.overLimitByMinor, impact.currency)
+        )} over your ${escapeHtml(
+          formatMinorUnits(impact.matchedCategory.limitMinor, impact.currency)
+        )} limit</div>`
+      : `<div class="muted">${escapeHtml(impact.matchedCategory.name)} limit: ${escapeHtml(
+          formatMinorUnits(impact.matchedCategory.remainingAfterMinor, impact.currency)
+        )} remaining</div>`
+    : '';
+
+  const note = impact?.staleReason
+    ? `<div style="color:#92400e;margin:4px 0;">${escapeHtml(impact.staleReason)}</div>`
+    : '';
+
+  body.classList.remove('hidden');
+  body.innerHTML = `
+    <div><strong>${escapeHtml(parsed.productTitle)}</strong> · ${escapeHtml(parsed.merchantName)}</div>
+    <div class="label">${
+      parsed.amountMinor !== null
+        ? escapeHtml(formatMinorUnits(parsed.amountMinor, parsed.currency))
+        : 'Manual total'
+    } · ${escapeHtml(parsed.suggestedCategory)} · ${escapeHtml(parsed.inferenceSource)}${
+      parsed.modelName ? ` (${escapeHtml(parsed.modelName)})` : ''
+    }</div>
+    ${headline}
+    ${categoryNote}
+    ${note}
+    <div class="btn-row" style="margin-top:8px;">
+      <button id="btn-live-pause" class="btn primary">Wait 24 hours</button>
+      <button id="btn-live-cheaper" class="btn secondary">Find a cheaper option</button>
+    </div>
+    <div id="live-action-feedback" class="status-text"></div>
+  `;
+
+  document.getElementById('btn-live-pause')?.addEventListener('click', async () => {
+    const now = new Date();
+    const remindAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    const saved = await savePausedPurchaseItem({
+      id: `pause_${crypto.randomUUID()}`,
+      title: parsed.productTitle,
+      merchant: parsed.merchantName,
+      amountMinor: parsed.amountMinor ?? 0,
+      currency: parsed.currency,
+      category: parsed.suggestedCategory,
+      status: 'waiting',
+      sourceClient: 'chrome',
+      inferenceSource: parsed.inferenceSource,
+      modelName: parsed.modelName,
+      productUrl: live.url || null,
+      createdAt: now.toISOString(),
+      remindAt: remindAt.toISOString(),
+      updatedAt: now.toISOString(),
+    });
+    const fb = document.getElementById('live-action-feedback');
+    if (fb) {
+      fb.textContent = saved.synced
+        ? 'Paused for 24h & synced to your phone. Balance unchanged.'
+        : 'Paused locally for 24h (will sync once signed in). Balance unchanged.';
+    }
+    await renderPausedItems();
+  });
+
+  document.getElementById('btn-live-cheaper')?.addEventListener('click', async () => {
+    const fb = document.getElementById('live-action-feedback');
+    if (fb) fb.textContent = 'Searching online alternatives…';
+    const searchResult = await findCheaperOptionsWithSearch({
+      productTitle: parsed.productTitle,
+      currency: parsed.currency,
+      currentAmountMinor: parsed.amountMinor ?? 0,
+    });
+    await chrome.storage.local.set({ spendpause_last_search_result: searchResult });
+    if (fb) fb.textContent = 'Updated Online Alternatives below.';
+    await renderOnlineSearchResult();
+  });
 }
 
 async function renderPausedItems(): Promise<void> {
@@ -195,7 +379,6 @@ async function renderOnlineSearchResult(): Promise<void> {
     ${linksHtml ? `<div class="label">Sources:</div>${linksHtml}` : ''}
   `;
 
-  // Render required Google Search suggestions safely via srcdoc iframe (Rule #3 CSP compliance)
   if (result.searchSuggestionsHtml) {
     const iframe = document.createElement('iframe');
     iframe.className = 'suggestions-frame';
@@ -203,19 +386,6 @@ async function renderOnlineSearchResult(): Promise<void> {
     iframe.srcdoc = result.searchSuggestionsHtml;
     suggestionsHost.appendChild(iframe);
   }
-}
-
-async function renderStoreStatus(): Promise<{ origin: string | null; tabId?: number }> {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const label = byId('active-store-label');
-  if (!tab?.url || (!tab.url.startsWith('http://') && !tab.url.startsWith('https://'))) {
-    label.textContent = 'Open a store tab (http/https) to configure automatic checkout checks.';
-    return { origin: null };
-  }
-  const origin = new URL(tab.url).origin;
-  const enabled = await isOriginEnabled(origin);
-  label.textContent = `${origin} — ${enabled ? 'Enabled for automatic checks' : 'Disabled'}`;
-  return { origin, tabId: tab.id };
 }
 
 async function refreshDiagnostics(): Promise<void> {
@@ -309,6 +479,16 @@ async function runFixtureCheck(
   `;
 }
 
+async function triggerActiveTabCheck(): Promise<void> {
+  const tab = await getActiveTab();
+  if (!tab?.id || !tab.url) return;
+  await chrome.runtime.sendMessage({
+    type: 'INJECT_ACTIVE_TAB',
+    tabId: tab.id,
+    url: tab.url,
+  });
+}
+
 async function init(): Promise<void> {
   const prefs = await getPreferences();
   const cloudToggle = byId<HTMLInputElement>('toggle-cloud-fallback');
@@ -316,6 +496,37 @@ async function init(): Promise<void> {
 
   cloudToggle.addEventListener('change', async () => {
     await savePreferences({ cloudFallbackOptIn: cloudToggle.checked });
+  });
+
+  // 1-click store enablement DIRECTLY in sidepanel user gesture -> instant check, ZERO page reload!
+  byId('btn-enable-store').addEventListener('click', async () => {
+    const tab = await getActiveTab();
+    if (!tab?.id || !tab.url) return;
+    const origin = new URL(tab.url).origin;
+    const isLocal = origin.startsWith('http://localhost') || origin.startsWith('http://127.0.0.1');
+
+    let granted = true;
+    if (!isLocal) {
+      granted = await chrome.permissions.request({ origins: [`${origin}/*`] });
+    }
+    if (!granted) return;
+
+    await setOriginEnabled(origin, true);
+    await triggerActiveTabCheck();
+    await renderLiveCheckoutCard();
+  });
+
+  byId('btn-check-now').addEventListener('click', async () => {
+    await triggerActiveTabCheck();
+    await renderLiveCheckoutCard();
+  });
+
+  byId('btn-disable-store').addEventListener('click', async () => {
+    const tab = await getActiveTab();
+    if (!tab?.url) return;
+    const origin = new URL(tab.url).origin;
+    await setOriginEnabled(origin, false);
+    await renderLiveCheckoutCard();
   });
 
   byId('btn-signin').addEventListener('click', async () => {
@@ -326,9 +537,12 @@ async function init(): Promise<void> {
     try {
       await signInWithEmail(email, password, false);
       status.textContent = 'Signed in and synced.';
-      await renderAuthState();
-      await renderBudgetSummary();
-      await renderPausedItems();
+      await Promise.all([
+        renderAuthState(),
+        renderBudgetSummary(),
+        renderPausedItems(),
+        renderLiveCheckoutCard(),
+      ]);
     } catch (err) {
       status.textContent = err instanceof Error ? err.message : String(err);
     }
@@ -342,8 +556,11 @@ async function init(): Promise<void> {
     try {
       await signInWithEmail(email, password, true);
       status.textContent = 'Account created and signed in.';
-      await renderAuthState();
-      await renderBudgetSummary();
+      await Promise.all([
+        renderAuthState(),
+        renderBudgetSummary(),
+        renderLiveCheckoutCard(),
+      ]);
     } catch (err) {
       status.textContent = err instanceof Error ? err.message : String(err);
     }
@@ -352,9 +569,12 @@ async function init(): Promise<void> {
   byId('btn-signout').addEventListener('click', async () => {
     await signOutAccount();
     byId('auth-status').textContent = 'Signed out. Cached budget cleared.';
-    await renderAuthState();
-    await renderBudgetSummary();
-    await renderPausedItems();
+    await Promise.all([
+      renderAuthState(),
+      renderBudgetSummary(),
+      renderPausedItems(),
+      renderLiveCheckoutCard(),
+    ]);
   });
 
   byId('btn-sync-now').addEventListener('click', async () => {
@@ -362,8 +582,11 @@ async function init(): Promise<void> {
     try {
       await refreshBudgetSummaryFromFirestore();
       byId('auth-status').textContent = 'Sync complete.';
-      await renderBudgetSummary();
-      await renderPausedItems();
+      await Promise.all([
+        renderBudgetSummary(),
+        renderPausedItems(),
+        renderLiveCheckoutCard(),
+      ]);
     } catch (err) {
       byId('auth-status').textContent = err instanceof Error ? err.message : String(err);
     }
@@ -390,25 +613,7 @@ async function init(): Promise<void> {
       updatedAt: new Date().toISOString(),
     };
     await setCachedBudgetSummary(demoSummary);
-    await renderBudgetSummary();
-  });
-
-  byId('btn-enable-store').addEventListener('click', async () => {
-    const { origin, tabId } = await renderStoreStatus();
-    if (!origin) return;
-    await chrome.runtime.sendMessage({
-      type: 'REQUEST_STORE_PERMISSION',
-      origin,
-      tabId,
-    });
-    await renderStoreStatus();
-  });
-
-  byId('btn-disable-store').addEventListener('click', async () => {
-    const { origin } = await renderStoreStatus();
-    if (!origin) return;
-    await setOriginEnabled(origin, false);
-    await renderStoreStatus();
+    await Promise.all([renderBudgetSummary(), renderLiveCheckoutCard()]);
   });
 
   byId('btn-prepare-nano').addEventListener('click', async () => {
@@ -429,7 +634,22 @@ async function init(): Promise<void> {
   byId('btn-run-local-only').addEventListener('click', () => runFixtureCheck('ONLY_ON_DEVICE'));
   byId('btn-run-cloud-only').addEventListener('click', () => runFixtureCheck('ONLY_IN_CLOUD'));
 
+  // Automatically stay live as user switches tabs or navigates between checkouts!
+  chrome.tabs.onActivated.addListener(async () => {
+    await triggerActiveTabCheck();
+    await renderLiveCheckoutCard();
+  });
+
+  chrome.tabs.onUpdated.addListener(async (_tabId, changeInfo) => {
+    if (changeInfo.status === 'complete' || changeInfo.url) {
+      await renderLiveCheckoutCard();
+    }
+  });
+
   chrome.storage.onChanged.addListener(async (changes) => {
+    if (changes.spendpause_live_checkout) {
+      await renderLiveCheckoutCard();
+    }
     if (changes.spendpause_last_search_result) {
       await renderOnlineSearchResult();
     }
@@ -437,7 +657,7 @@ async function init(): Promise<void> {
       await renderPausedItems();
     }
     if (changes.spendpause_budget_summary) {
-      await renderBudgetSummary();
+      await Promise.all([renderBudgetSummary(), renderLiveCheckoutCard()]);
     }
   });
 
@@ -446,9 +666,10 @@ async function init(): Promise<void> {
     renderBudgetSummary(),
     renderPausedItems(),
     renderOnlineSearchResult(),
-    renderStoreStatus(),
     refreshDiagnostics(),
   ]);
+  await triggerActiveTabCheck();
+  await renderLiveCheckoutCard();
 }
 
 void init();
