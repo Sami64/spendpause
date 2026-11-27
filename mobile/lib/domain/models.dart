@@ -415,6 +415,7 @@ class PurchaseCheckResult {
     this.confidence = 0.85,
     this.needsManualTotal = false,
     this.errorMessage,
+    this.extractedText,
   });
 
   final String productTitle;
@@ -427,6 +428,7 @@ class PurchaseCheckResult {
   final double confidence;
   final bool needsManualTotal;
   final String? errorMessage;
+  final String? extractedText;
 }
 
 class SearchSourceLink {

@@ -34,6 +34,7 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
   String? _selectedAccountId;
   bool _processing = false;
   String? _statusMessage;
+  bool _statusIsError = false;
 
   static const _categories = [
     'Groceries',
@@ -85,6 +86,7 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
       setState(() {
         _statusMessage =
             'Camera/gallery permission unavailable ($e). Enter the amount manually below.';
+        _statusIsError = true;
       });
     }
   }
@@ -97,6 +99,7 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
     setState(() {
       _processing = true;
       _statusMessage = null;
+      _statusIsError = false;
     });
 
     final draft = await widget.controller.createDraftFromLocalInput(
@@ -110,6 +113,9 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
     setState(() {
       _activeDraft = draft;
       _duplicateMatch = dup;
+      if (draft.rawSnippet != null && draft.rawSnippet!.isNotEmpty) {
+        _pasteCtrl.text = draft.rawSnippet!;
+      }
       _merchantCtrl.text = draft.merchant;
       _amountCtrl.text =
           draft.amountMinor > 0 ? (draft.amountMinor / 100).toStringAsFixed(2) : '';
@@ -117,6 +123,8 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
       _category = _categories.contains(draft.suggestedCategory)
           ? draft.suggestedCategory
           : 'Other';
+      _statusMessage = draft.itemSummary.isNotEmpty ? draft.itemSummary : null;
+      _statusIsError = false;
       _processing = false;
     });
   }
@@ -124,7 +132,10 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
   Future<void> _confirmPayment() async {
     final parsed = Money.parse(_amountCtrl.text, fallbackCurrency: _currency);
     if (parsed == null || parsed.amountMinor <= 0) {
-      setState(() => _statusMessage = 'Enter a valid amount before confirming.');
+      setState(() {
+        _statusMessage = 'Enter a valid amount before confirming.';
+        _statusIsError = true;
+      });
       return;
     }
     final merchant = _merchantCtrl.text.trim().isEmpty
@@ -350,9 +361,19 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
               onChanged: (v) => setState(() => _selectedAccountId = v),
             ),
           ],
+          if (_processing) ...[
+            const SizedBox(height: 8),
+            const LinearProgressIndicator(),
+          ],
           if (_statusMessage != null) ...[
             const SizedBox(height: 8),
-            Text(_statusMessage!, style: const TextStyle(color: Colors.red)),
+            Text(
+              _statusMessage!,
+              style: TextStyle(
+                color: _statusIsError ? Colors.red.shade700 : Colors.teal.shade800,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
           ],
           const SizedBox(height: 16),
           FilledButton(

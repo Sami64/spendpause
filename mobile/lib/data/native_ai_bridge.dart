@@ -128,12 +128,14 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
         final category = (nativeRes['suggestedCategory'] as String?)?.trim();
         final currency = (nativeRes['currency'] as String?)?.trim().toUpperCase();
 
+        final extractedText = (nativeRes['extractedText'] as String?)?.trim();
+        final statusNote = (nativeRes['statusNote'] as String?)?.trim();
         return ReceiptDraft(
           id: 'draft_${DateTime.now().microsecondsSinceEpoch}',
           merchant: (merchant != null && merchant.isNotEmpty)
               ? merchant
               : 'Receipt entry',
-          itemSummary: (nativeRes['itemSummary'] as String?) ?? '',
+          itemSummary: statusNote ?? (nativeRes['itemSummary'] as String?) ?? '',
           amountMinor: (amount != null && amount >= 0) ? amount : 0,
           currency: (currency != null && currency.length == 3)
               ? currency
@@ -146,7 +148,9 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
           modelName: verifiedLocal ? (nativeRes['modelName'] as String?) : null,
           sourceHash: sourceHash,
           sourceChannel: sourceChannel,
-          rawSnippet: rawText,
+          rawSnippet: (extractedText != null && extractedText.isNotEmpty)
+              ? extractedText
+              : rawText,
           confidence: (nativeRes['confidence'] as num?)?.toDouble() ?? 0.8,
         );
       }
@@ -224,6 +228,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
           modelName: nativeRes['modelName'] as String?,
           confidence: (nativeRes['confidence'] as num?)?.toDouble() ?? 0.85,
           needsManualTotal: amount == null,
+          extractedText: (nativeRes['extractedText'] as String?)?.trim(),
         );
       }
     } catch (_) {

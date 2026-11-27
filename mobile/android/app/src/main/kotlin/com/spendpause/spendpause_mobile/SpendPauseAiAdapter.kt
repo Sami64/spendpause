@@ -1,7 +1,10 @@
 package com.spendpause.spendpause_mobile
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.InferenceSource
@@ -9,6 +12,7 @@ import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.OnDeviceModelOption
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.ondevice.FirebaseAIOnDevice
+import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.Tool
@@ -17,27 +21,38 @@ import com.google.firebase.appcheck.appCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
 import com.google.firebase.initialize
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.tasks.await
 import org.json.JSONObject
 import java.io.File
 
 /**
  * Native Kotlin Firebase AI Logic hybrid adapter for Android.
  *
- * - Private receipts/SMS/MoMo/images use InferenceMode.ONLY_ON_DEVICE with
- *   OnDeviceModelOption.PREVIEW (Gemini Nano 4 via AICore).
- * - Sanitized purchase checks use InferenceMode.PREFER_ON_DEVICE (or ONLY_ON_DEVICE
- *   when cloud fallback is opted out) with cloud fallback model gemini-3.5-flash-lite.
- * - Always reports the actual SDK response.inferenceSource (ON_DEVICE vs IN_CLOUD).
- * - Online alternatives use a separate cloud request with Tool.googleSearch().
+ * - Cascades on-device Gemini Nano model options: PREVIEW (Nano 4 Full) ->
+ *   PREVIEW_FAST (Nano 4 Fast) -> STABLE (Nano 3/2), avoiding hard failure when
+ *   a phone is not enrolled in AICore Developer Preview (error 606 / Feature 647).
+ * - Uses 100% on-device ML Kit Text Recognition as an OCR bridge whenever
+ *   multimodal AICore is unavailable so scanning receipts and shelf price tags
+ *   always works locally on any Android device.
+ * - Private receipts NEVER leave the device (ONLY_ON_DEVICE + local ML Kit OCR).
+ * - Sanitized purchase checks prefer on-device inference and fall back to
+ *   gemini-3.5-flash-lite with App Check when opted in.
  */
 @OptIn(PublicPreviewAPI::class)
 class SpendPauseAiAdapter(private val context: Context) {
 
     companion object {
+        private const val TAG = "SpendPauseAiAdapter"
         const val CLOUD_FALLBACK_MODEL = "gemini-3.5-flash-lite"
     }
 
     private var appCheckInstalled = false
+    private val textRecognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
 
     fun ensureInitialized() {
         if (appCheckInstalled) return
@@ -64,9 +79,81 @@ class SpendPauseAiAdapter(private val context: Context) {
         return mapOf(
             "platform" to "android",
             "localModelAvailable" to available,
-            "localModelDescription" to "AICore Gemini Nano 4 (PREVIEW): $statusString",
+            "localModelDescription" to "AICore Gemini Nano: $statusString (ML Kit local OCR ready)",
             "appCheckReady" to appCheckInstalled,
         )
+    }
+
+    private fun decodeDownscaledBitmap(imagePath: String?): Bitmap? {
+        if (imagePath.isNullOrBlank()) return null
+        val file = File(imagePath)
+        if (!file.exists()) return null
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        var sampleSize = 1
+        while (maxDim / sampleSize > 1600) {
+            sampleSize *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return BitmapFactory.decodeFile(file.absolutePath, opts)
+    }
+
+    private suspend fun recognizeTextOnDevice(imagePath: String?, bitmap: Bitmap?): String? {
+        return try {
+            val image = if (!imagePath.isNullOrBlank() && File(imagePath).exists()) {
+                // Uses EXIF orientation automatically for camera photos
+                InputImage.fromFilePath(context, Uri.fromFile(File(imagePath)))
+            } else if (bitmap != null) {
+                InputImage.fromBitmap(bitmap, 0)
+            } else {
+                return null
+            }
+            val result = textRecognizer.process(image).await()
+            result.text.trim().takeIf { it.isNotEmpty() }
+        } catch (e: Throwable) {
+            Log.w(TAG, "On-device ML Kit OCR failed: ${e.message}")
+            null
+        }
+    }
+
+    private suspend fun tryOnDeviceOnlyCascade(
+        promptText: String,
+        bitmap: Bitmap?,
+    ): Pair<GenerateContentResponse, String>? {
+        val candidates = listOf(
+            OnDeviceModelOption.PREVIEW to "gemini-nano-4-preview",
+            OnDeviceModelOption.PREVIEW_FAST to "gemini-nano-4-fast-preview",
+            OnDeviceModelOption.STABLE to "gemini-nano-stable",
+        )
+        for ((option, label) in candidates) {
+            try {
+                val model = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+                    modelName = CLOUD_FALLBACK_MODEL,
+                    onDeviceConfig = OnDeviceConfig(
+                        mode = InferenceMode.ONLY_ON_DEVICE,
+                        modelOption = option,
+                    ),
+                )
+                val response = if (bitmap != null) {
+                    model.generateContent(
+                        content {
+                            image(bitmap)
+                            text(promptText)
+                        }
+                    )
+                } else {
+                    model.generateContent(promptText)
+                }
+                if (response.inferenceSource == InferenceSource.ON_DEVICE) {
+                    return response to label
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "On-device $label unavailable (${e.message}), trying next option")
+            }
+        }
+        return null
     }
 
     suspend fun interpretPrivateReceiptLocalOnly(
@@ -76,52 +163,77 @@ class SpendPauseAiAdapter(private val context: Context) {
     ): Map<String, Any?> {
         ensureInitialized()
 
-        val model = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = CLOUD_FALLBACK_MODEL,
-            onDeviceConfig = OnDeviceConfig(
-                mode = InferenceMode.ONLY_ON_DEVICE,
-                modelOption = OnDeviceModelOption.PREVIEW,
-            ),
-        )
+        val bitmap = decodeDownscaledBitmap(imagePath)
+        val ocrText = if (bitmap != null || !imagePath.isNullOrBlank()) {
+            recognizeTextOnDevice(imagePath, bitmap)
+        } else {
+            null
+        }
+        val combinedText = listOfNotNull(
+            rawText?.trim()?.takeIf { it.isNotEmpty() },
+            ocrText?.trim()?.takeIf { it.isNotEmpty() },
+        ).joinToString("\n")
 
         val promptText = buildString {
-            appendLine("Extract private receipt fields on-device.")
+            appendLine("Extract private receipt fields on-device from ONLY the provided input.")
             appendLine("Return ONLY JSON: {\"merchant\": string, \"itemSummary\": string, \"amountMinor\": integer, \"currency\": \"GHS\", \"suggestedCategory\": \"Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Other\", \"confidence\": 0.0..1.0}")
-            appendLine("Convert major currency values to integer minor units (GH₵80.00 -> 8000). Default currency: $fallbackCurrency.")
-            if (!rawText.isNullOrBlank()) {
+            appendLine("Multiply the exact receipt total by 100 to get integer minor units. Default currency: $fallbackCurrency. Never invent numbers.")
+            if (combinedText.isNotBlank()) {
                 appendLine("Receipt text:")
-                appendLine(rawText.take(1200))
+                appendLine(combinedText.take(1400))
             }
         }
 
-        val bitmap = imagePath?.let { path ->
-            val file = File(path)
-            if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
-        }
-
-        val response = if (bitmap != null) {
-            model.generateContent(
-                content {
-                    image(bitmap)
-                    text(promptText)
-                }
-            )
+        // 1. Try multimodal Gemini Nano on-device if we have a bitmap
+        var nanoResult = if (bitmap != null) {
+            tryOnDeviceOnlyCascade(promptText, bitmap)
         } else {
-            model.generateContent(promptText)
+            null
         }
 
-        val verifiedLocal = response.inferenceSource == InferenceSource.ON_DEVICE
-        val parsed = extractJson(response.text.orEmpty())
+        // 2. If multimodal Nano failed (e.g. AICore 606), try text-only Nano on local OCR/raw text
+        if (nanoResult == null && combinedText.isNotBlank()) {
+            nanoResult = tryOnDeviceOnlyCascade(promptText, null)
+        }
 
+        val fallbackParsed = parseReceiptDeterministically(combinedText, fallbackCurrency)
+
+        if (nanoResult != null) {
+            val (response, modelLabel) = nanoResult
+            val parsed = extractJson(response.text.orEmpty())
+            val llmAmount = parsed?.optInt("amountMinor", -1)?.takeIf { it > 0 }
+            return mapOf(
+                "merchant" to (parsed?.optString("merchant")?.takeIf { it.isNotBlank() } ?: fallbackParsed.merchant),
+                "itemSummary" to (parsed?.optString("itemSummary") ?: ""),
+                "amountMinor" to (llmAmount ?: fallbackParsed.amountMinor),
+                "currency" to (parsed?.optString("currency")?.takeIf { it.length == 3 } ?: fallbackParsed.currency),
+                "suggestedCategory" to (parsed?.optString("suggestedCategory")?.takeIf { it.isNotBlank() } ?: fallbackParsed.category),
+                "confidence" to (parsed?.optDouble("confidence", 0.85) ?: 0.85),
+                "inferenceSource" to "ON_DEVICE",
+                "modelName" to modelLabel,
+                "extractedText" to combinedText,
+                "statusNote" to "Processed on-device via $modelLabel.",
+            )
+        }
+
+        // 3. Honest local-only fallback using on-device ML Kit OCR (labelled Entered manually)
         return mapOf(
-            "merchant" to (parsed?.optString("merchant")?.takeIf { it.isNotBlank() } ?: "Receipt"),
-            "itemSummary" to (parsed?.optString("itemSummary") ?: ""),
-            "amountMinor" to (parsed?.optInt("amountMinor", 0) ?: 0),
-            "currency" to (parsed?.optString("currency")?.takeIf { it.length == 3 } ?: fallbackCurrency),
-            "suggestedCategory" to (parsed?.optString("suggestedCategory")?.takeIf { it.isNotBlank() } ?: "Other"),
-            "confidence" to (parsed?.optDouble("confidence", 0.85) ?: 0.85),
-            "inferenceSource" to if (verifiedLocal) "ON_DEVICE" else "MANUAL",
-            "modelName" to if (verifiedLocal) "gemini-nano-4-preview" else null,
+            "merchant" to fallbackParsed.merchant,
+            "itemSummary" to "",
+            "amountMinor" to fallbackParsed.amountMinor,
+            "currency" to fallbackParsed.currency,
+            "suggestedCategory" to fallbackParsed.category,
+            "confidence" to if (fallbackParsed.amountMinor > 0) 0.6 else 0.0,
+            "inferenceSource" to "MANUAL",
+            "modelName" to null,
+            "extractedText" to combinedText,
+            "statusNote" to if (ocrText != null) {
+                "Read receipt photo on-device with ML Kit OCR (Gemini Nano AICore unavailable on this phone). Review and confirm below."
+            } else if (bitmap != null) {
+                "Photo captured, but no readable text was detected. Enter the amount manually below."
+            } else {
+                "Gemini Nano AICore unavailable on this phone. Draft pre-filled for manual review."
+            },
         )
     }
 
@@ -135,70 +247,103 @@ class SpendPauseAiAdapter(private val context: Context) {
     ): Map<String, Any?> {
         ensureInitialized()
 
-        // Private shelf/screenshot images are ALWAYS processed local-only.
-        val hasImage = !imagePath.isNullOrBlank() && File(imagePath).exists()
-        val mode = if (allowCloudFallback && !hasImage) {
-            InferenceMode.PREFER_ON_DEVICE
-        } else {
-            InferenceMode.ONLY_ON_DEVICE
-        }
-
-        val model = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = CLOUD_FALLBACK_MODEL,
-            onDeviceConfig = OnDeviceConfig(
-                mode = mode,
-                modelOption = OnDeviceModelOption.PREVIEW,
-            ),
-        )
-
-        val promptText = buildString {
-            appendLine("Extract purchase check fields as JSON only:")
-            appendLine("{\"productTitle\": string, \"merchantName\": string, \"amountMinor\": integer or null, \"currency\": string, \"suggestedCategory\": \"Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Other\", \"confidence\": 0.0..1.0}")
-            appendLine("Merchant: $merchantName")
-            appendLine("Product: $productTitle")
-            appendLine("Currency hint: $currency")
-            appendLine("Visible summary:\n$visibleSummaryText")
-        }
-
-        val response = if (hasImage) {
-            val bitmap = BitmapFactory.decodeFile(imagePath)
-            model.generateContent(
-                content {
-                    if (bitmap != null) image(bitmap)
-                    text(promptText)
-                }
-            )
-        } else {
-            model.generateContent(promptText)
-        }
-
-        val sourceWire = when (response.inferenceSource) {
-            InferenceSource.ON_DEVICE -> "ON_DEVICE"
-            InferenceSource.IN_CLOUD -> "IN_CLOUD"
-            else -> "MANUAL"
-        }
-        val modelUsed = when (response.inferenceSource) {
-            InferenceSource.ON_DEVICE -> "gemini-nano-4-preview"
-            InferenceSource.IN_CLOUD -> CLOUD_FALLBACK_MODEL
-            else -> null
-        }
-
-        val parsed = extractJson(response.text.orEmpty())
-        val amountMinor: Int? = if (parsed != null && parsed.has("amountMinor") && !parsed.isNull("amountMinor")) {
-            parsed.optInt("amountMinor")
+        val bitmap = decodeDownscaledBitmap(imagePath)
+        val ocrText = if (bitmap != null || !imagePath.isNullOrBlank()) {
+            recognizeTextOnDevice(imagePath, bitmap)
         } else {
             null
         }
+        val combinedSummary = listOfNotNull(
+            visibleSummaryText.trim().takeIf { it.isNotEmpty() },
+            ocrText?.trim()?.takeIf { it.isNotEmpty() },
+        ).joinToString("\n")
 
+        val promptText = buildString {
+            appendLine("Extract purchase check fields as JSON only from the provided summary:")
+            appendLine("{\"productTitle\": string, \"merchantName\": string, \"amountMinor\": integer or null, \"currency\": string, \"suggestedCategory\": \"Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Other\", \"confidence\": 0.0..1.0}")
+            appendLine("Multiply the exact total price by 100 to get integer minor units. Never invent numbers.")
+            appendLine("Merchant: $merchantName")
+            appendLine("Product: $productTitle")
+            appendLine("Currency hint: $currency")
+            appendLine("Visible summary:\n${combinedSummary.take(1000)}")
+        }
+
+        // 1. Try on-device Gemini Nano cascade first (handles both photo and text locally)
+        val localNano = if (bitmap != null) {
+            tryOnDeviceOnlyCascade(promptText, bitmap)
+                ?: if (combinedSummary.isNotBlank()) tryOnDeviceOnlyCascade(promptText, null) else null
+        } else {
+            tryOnDeviceOnlyCascade(promptText, null)
+        }
+
+        val deterministicFallback = parseReceiptDeterministically(combinedSummary, currency)
+
+        if (localNano != null) {
+            val (response, modelLabel) = localNano
+            val parsed = extractJson(response.text.orEmpty())
+            val amountMinor: Int? = if (parsed != null && parsed.has("amountMinor") && !parsed.isNull("amountMinor")) {
+                parsed.optInt("amountMinor").takeIf { it > 0 }
+            } else {
+                deterministicFallback.amountMinor.takeIf { it > 0 }
+            }
+            return mapOf(
+                "productTitle" to (parsed?.optString("productTitle")?.takeIf { it.isNotBlank() } ?: productTitle),
+                "merchantName" to (parsed?.optString("merchantName")?.takeIf { it.isNotBlank() } ?: merchantName),
+                "amountMinor" to amountMinor,
+                "currency" to (parsed?.optString("currency")?.takeIf { it.length == 3 } ?: deterministicFallback.currency),
+                "suggestedCategory" to (parsed?.optString("suggestedCategory")?.takeIf { it.isNotBlank() } ?: deterministicFallback.category),
+                "confidence" to (parsed?.optDouble("confidence", 0.85) ?: 0.85),
+                "inferenceSource" to "ON_DEVICE",
+                "modelName" to modelLabel,
+                "extractedText" to combinedSummary,
+            )
+        }
+
+        // 2. If opted in and no raw image is sent (text-only sanitized summary), run Firebase AI Logic cloud fallback
+        if (allowCloudFallback && bitmap == null) {
+            val cloudModel = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+                modelName = CLOUD_FALLBACK_MODEL,
+                onDeviceConfig = OnDeviceConfig(
+                    mode = InferenceMode.PREFER_ON_DEVICE,
+                    modelOption = OnDeviceModelOption.STABLE,
+                ),
+            )
+            val response = cloudModel.generateContent(promptText)
+            val sourceWire = when (response.inferenceSource) {
+                InferenceSource.ON_DEVICE -> "ON_DEVICE"
+                InferenceSource.IN_CLOUD -> "IN_CLOUD"
+                else -> "MANUAL"
+            }
+            val parsed = extractJson(response.text.orEmpty())
+            val amountMinor: Int? = if (parsed != null && parsed.has("amountMinor") && !parsed.isNull("amountMinor")) {
+                parsed.optInt("amountMinor").takeIf { it > 0 }
+            } else {
+                deterministicFallback.amountMinor.takeIf { it > 0 }
+            }
+            return mapOf(
+                "productTitle" to (parsed?.optString("productTitle")?.takeIf { it.isNotBlank() } ?: productTitle),
+                "merchantName" to (parsed?.optString("merchantName")?.takeIf { it.isNotBlank() } ?: merchantName),
+                "amountMinor" to amountMinor,
+                "currency" to (parsed?.optString("currency")?.takeIf { it.length == 3 } ?: deterministicFallback.currency),
+                "suggestedCategory" to (parsed?.optString("suggestedCategory")?.takeIf { it.isNotBlank() } ?: deterministicFallback.category),
+                "confidence" to (parsed?.optDouble("confidence", 0.85) ?: 0.85),
+                "inferenceSource" to sourceWire,
+                "modelName" to if (sourceWire == "IN_CLOUD") CLOUD_FALLBACK_MODEL else "gemini-nano-stable",
+                "extractedText" to combinedSummary,
+            )
+        }
+
+        // 3. Local OCR / manual review fallback (private photo never leaves device)
         return mapOf(
-            "productTitle" to (parsed?.optString("productTitle")?.takeIf { it.isNotBlank() } ?: productTitle),
-            "merchantName" to (parsed?.optString("merchantName")?.takeIf { it.isNotBlank() } ?: merchantName),
-            "amountMinor" to amountMinor,
-            "currency" to (parsed?.optString("currency")?.takeIf { it.length == 3 } ?: currency),
-            "suggestedCategory" to (parsed?.optString("suggestedCategory")?.takeIf { it.isNotBlank() } ?: "Shopping"),
-            "confidence" to (parsed?.optDouble("confidence", 0.85) ?: 0.85),
-            "inferenceSource" to sourceWire,
-            "modelName" to modelUsed,
+            "productTitle" to if (productTitle.isNotBlank() && productTitle != "Purchase check") productTitle else deterministicFallback.merchant,
+            "merchantName" to merchantName,
+            "amountMinor" to deterministicFallback.amountMinor.takeIf { it > 0 },
+            "currency" to deterministicFallback.currency,
+            "suggestedCategory" to deterministicFallback.category,
+            "confidence" to if (deterministicFallback.amountMinor > 0) 0.6 else 0.0,
+            "inferenceSource" to "MANUAL",
+            "modelName" to null,
+            "extractedText" to combinedSummary,
         )
     }
 
@@ -233,6 +378,84 @@ class SpendPauseAiAdapter(private val context: Context) {
             "searchSuggestionsHtml" to gm?.searchEntryPoint?.renderedContent,
             "modelName" to CLOUD_FALLBACK_MODEL,
         )
+    }
+
+    private data class DeterministicReceipt(
+        val merchant: String,
+        val amountMinor: Int,
+        val currency: String,
+        val category: String,
+    )
+
+    private fun parseReceiptDeterministically(
+        text: String,
+        fallbackCurrency: String,
+    ): DeterministicReceipt {
+        if (text.isBlank()) {
+            return DeterministicReceipt("Receipt entry", 0, fallbackCurrency, "Other")
+        }
+
+        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val currency = when {
+            Regex("GH[₵¢]|GHS|cedi", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "GHS"
+            Regex("USD|\\$", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "USD"
+            Regex("EUR|€", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "EUR"
+            Regex("GBP|£", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "GBP"
+            else -> fallbackCurrency.uppercase()
+        }
+
+        val moneyRegex = Regex("(?:GH[₵¢]|GHS|\\$|€|£)?\\s*(\\d{1,3}(?:,\\d{3})*|\\d+)\\.(\\d{2})")
+        val totalLineRegex = Regex("\\b(grand\\s+total|order\\s+total|total\\s+paid|amount\\s+due|total|net\\s+payable)\\b", RegexOption.IGNORE_CASE)
+
+        var detectedMinor = 0
+        // Prefer lines explicitly labelled Total / Amount Due
+        for (i in lines.indices) {
+            if (totalLineRegex.containsMatchIn(lines[i]) && !lines[i].contains("subtotal", ignoreCase = true)) {
+                val m = moneyRegex.find(lines[i]) ?: lines.getOrNull(i + 1)?.let { moneyRegex.find(it) }
+                if (m != null) {
+                    val major = m.groupValues[1].replace(",", "").toIntOrNull() ?: 0
+                    val minor = m.groupValues[2].toIntOrNull() ?: 0
+                    detectedMinor = major * 100 + minor
+                }
+            }
+        }
+
+        // Otherwise pick the largest explicit decimal amount on the receipt/price tag
+        if (detectedMinor == 0) {
+            val allAmounts = moneyRegex.findAll(text).mapNotNull { m ->
+                val major = m.groupValues[1].replace(",", "").toIntOrNull() ?: return@mapNotNull null
+                val minor = m.groupValues[2].toIntOrNull() ?: 0
+                major * 100 + minor
+            }.toList()
+            if (allAmounts.isNotEmpty()) {
+                detectedMinor = allAmounts.max()
+            } else {
+                val wholeRegex = Regex("(?:GH[₵¢]|GHS|\\$|€|£)\\s*(\\d{1,6})")
+                detectedMinor = wholeRegex.findAll(text).mapNotNull {
+                    it.groupValues[1].toIntOrNull()?.times(100)
+                }.maxOrNull() ?: 0
+            }
+        }
+
+        // Pick first clean text line as merchant hint
+        val merchant = lines.firstOrNull { line ->
+            line.length in 2..48 &&
+                !Regex("^[\\d\\s.,:/-]+$").matches(line) &&
+                !Regex("^(receipt|tax\\s+invoice|invoice|order\\s+summary)$", RegexOption.IGNORE_CASE).matches(line)
+        }?.take(48) ?: "Receipt entry"
+
+        val lower = text.lowercase()
+        val category = when {
+            Regex("mart|market|grocer|supermarket|produce|fresh|food|melcom|shoprite").containsMatchIn(lower) -> "Groceries"
+            Regex("bolt|uber|ride|fuel|shell|totalenergies|goil|transport|taxi").containsMatchIn(lower) -> "Transport"
+            Regex("ecg|water|bill|electric|internet|mtn|telecel|vodafone|utility|prepaid").containsMatchIn(lower) -> "Bills & Utilities"
+            Regex("cafe|restaurant|kfc|pizza|burger|lunch|dinner|coffee|kitchen").containsMatchIn(lower) -> "Dining"
+            Regex("pharmacy|clinic|hospital|med|health").containsMatchIn(lower) -> "Health"
+            Regex("earbud|sneaker|shoe|lamp|shirt|electronics|amazon|microsoft|store|mall").containsMatchIn(lower) -> "Shopping"
+            else -> "Other"
+        }
+
+        return DeterministicReceipt(merchant, detectedMinor, currency, category)
     }
 
     private fun extractJson(raw: String): JSONObject? {

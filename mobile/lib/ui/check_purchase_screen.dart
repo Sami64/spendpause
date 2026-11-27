@@ -80,6 +80,15 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
 
     setState(() {
       _result = res;
+      if (res.extractedText != null && res.extractedText!.isNotEmpty) {
+        _summaryCtrl.text = res.extractedText!;
+      }
+      if (_productCtrl.text.trim().isEmpty &&
+          res.productTitle.isNotEmpty &&
+          res.productTitle != 'Purchase check' &&
+          res.productTitle != 'Receipt entry') {
+        _productCtrl.text = res.productTitle;
+      }
       if (res.amountMinor != null) {
         _manualTotalCtrl.text = (res.amountMinor! / 100).toStringAsFixed(2);
       }
