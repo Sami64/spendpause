@@ -347,7 +347,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
           tools: [Tool.googleSearch()],
           generationConfig: GenerationConfig(
             temperature: 0.2,
-            maxOutputTokens: 400,
+            maxOutputTokens: 1024,
           ),
         );
         final response = await model.generateContent([

@@ -3,12 +3,12 @@ import { getAuth, signInAnonymously, deleteUser } from 'firebase/auth';
 import { getFirestore, doc, setDoc, getDoc, deleteDoc } from 'firebase/firestore';
 
 const firebaseConfig = {
-  projectId: 'spendpause-gh',
-  appId: '1:2192585264:web:fc3f3db65208f991b5f3f5',
-  storageBucket: 'spendpause-gh.firebasestorage.app',
-  apiKey: 'AIzaSyD3zzSg0laI3ju_J8mB-cFpCW9GEEvXUNk',
-  authDomain: 'spendpause-gh.firebaseapp.com',
-  messagingSenderId: '2192585264',
+  projectId: 'fb-ailogic26vrt-3233',
+  appId: '1:906318528266:web:c1c6757fa392896c4a84f3',
+  storageBucket: 'fb-ailogic26vrt-3233.firebasestorage.app',
+  apiKey: 'AIzaSyDaDmK3XmHOrjmSbUuYs117Fg-C-vC57ls',
+  authDomain: 'fb-ailogic26vrt-3233.firebaseapp.com',
+  messagingSenderId: '906318528266',
 };
 
 const app = initializeApp(firebaseConfig);

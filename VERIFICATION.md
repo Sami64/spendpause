@@ -15,14 +15,18 @@ This document records verified runtime checks, automated test outputs, and remai
 ## Checkpoint-by-Checkpoint Verification Evidence
 
 ### Checkpoint 0 — Prove the Firebase runtime
-- **Project**: `spendpause-gh` (Project Number `2192585264`).
-- **Registered Apps**:
-  - Web: `1:2192585264:web:fc3f3db65208f991b5f3f5`
-  - Android: `1:2192585264:android:8856ad09cc888343b5f3f5` (`com.spendpause.app`)
-  - iOS: `1:2192585264:ios:3e2e62962da54825b5f3f5` (`com.spendpause.app`)
-- **APIs & IAM**:
-  - Enabled `firebasevertexai.googleapis.com`, `generativelanguage.googleapis.com`, `firebaseappcheck.googleapis.com`, `firestore.googleapis.com`.
-  - Provisioned service identity `service-2192585264@gcp-sa-firebasevertexai.iam.gserviceaccount.com` with `roles/serviceusage.serviceUsageConsumer`.
+- **Project**: `fb-ailogic26vrt-3233` (`Firebase AI Logic 3-3233`, Project Number `906318528266`, hackathon account `devstar3233@gcplab.me`).
+- **Registered Apps (configured via `flutterfire configure`)**:
+  - Web / Chrome Extension: `1:906318528266:web:c1c6757fa392896c4a84f3`
+  - Android: `1:906318528266:android:268c24e67b0a093e4a84f3` (`com.spendpause.app`)
+  - iOS: `1:906318528266:ios:fa0d78369c6607764a84f3` (`com.spendpause.app`)
+- **Backend & Rules Verification on `fb-ailogic26vrt-3233`**:
+  - Deployed Firebase Auth (`anonymous`, `email/password`) and Cloud Firestore (`(default)`, `STANDARD` edition, `nam5`) with strict owner-scoped `firestore.rules` & `firestore.indexes.json`.
+  - **Live Auth + Firestore Rules (`node extension/scripts/verify-checkpoint3-firestore.mjs`)**: **7/7 passed** on `fb-ailogic26vrt-3233`.
+  - **Live Firebase AI Logic + App Check + Google Search Grounding (`fb-ailogic26vrt-3233`)**:
+    - App Check debug token exchange: `App Check token issued: true`
+    - `PREFER_ON_DEVICE` cloud fallback (`gemini-3.5-flash-lite`): `inferenceSource: in_cloud`, `amountMinor: 10000`, `GHS`, `Shopping`, GH₵620 → **GH₵520**
+    - Google Search grounding (`gemini-3.5-flash-lite` + `tools: [{ googleSearch: {} }]`): **918 chars, 4 grounded web source chunks, `searchEntryPoint.renderedContent: true`**!
 - **Live Verification (`node extension/scripts/verify-checkpoint0.mjs`)**:
   ```text
   1. Verifying Firebase App Check token exchange...

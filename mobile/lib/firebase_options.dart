@@ -21,28 +21,29 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions web = FirebaseOptions(
-    apiKey: 'AIzaSyD3zzSg0laI3ju_J8mB-cFpCW9GEEvXUNk',
-    appId: '1:2192585264:web:fc3f3db65208f991b5f3f5',
-    messagingSenderId: '2192585264',
-    projectId: 'spendpause-gh',
-    authDomain: 'spendpause-gh.firebaseapp.com',
-    storageBucket: 'spendpause-gh.firebasestorage.app',
+    apiKey: 'AIzaSyDaDmK3XmHOrjmSbUuYs117Fg-C-vC57ls',
+    appId: '1:906318528266:web:c1c6757fa392896c4a84f3',
+    messagingSenderId: '906318528266',
+    projectId: 'fb-ailogic26vrt-3233',
+    authDomain: 'fb-ailogic26vrt-3233.firebaseapp.com',
+    storageBucket: 'fb-ailogic26vrt-3233.firebasestorage.app',
   );
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyCHf24Orh4PHgFRknye6NEbww8JmX2FR4c',
-    appId: '1:2192585264:android:8856ad09cc888343b5f3f5',
-    messagingSenderId: '2192585264',
-    projectId: 'spendpause-gh',
-    storageBucket: 'spendpause-gh.firebasestorage.app',
+    apiKey: 'AIzaSyBn-yBN5mSJRGAAdyt4DQMuQMTc4Kn_pI8',
+    appId: '1:906318528266:android:268c24e67b0a093e4a84f3',
+    messagingSenderId: '906318528266',
+    projectId: 'fb-ailogic26vrt-3233',
+    storageBucket: 'fb-ailogic26vrt-3233.firebasestorage.app',
   );
 
   static const FirebaseOptions ios = FirebaseOptions(
-    apiKey: 'AIzaSyADUl9kLXJ-Y9lQ6fAwAYZcXxZbsi-35xk',
-    appId: '1:2192585264:ios:3e2e62962da54825b5f3f5',
-    messagingSenderId: '2192585264',
-    projectId: 'spendpause-gh',
-    storageBucket: 'spendpause-gh.firebasestorage.app',
+    apiKey: 'AIzaSyAt7nq7-zb18woaLpQM_GiBKEijb0tWJfY',
+    appId: '1:906318528266:ios:fa0d78369c6607764a84f3',
+    messagingSenderId: '906318528266',
+    projectId: 'fb-ailogic26vrt-3233',
+    storageBucket: 'fb-ailogic26vrt-3233.firebasestorage.app',
     iosBundleId: 'com.spendpause.app',
   );
+
 }

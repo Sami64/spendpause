@@ -22,12 +22,12 @@ const { debugToken } = JSON.parse(fs.readFileSync(tokenFile, 'utf8'));
 globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN = debugToken;
 
 const firebaseConfig = {
-  projectId: 'spendpause-gh',
-  appId: '1:2192585264:web:fc3f3db65208f991b5f3f5',
-  storageBucket: 'spendpause-gh.firebasestorage.app',
-  apiKey: 'AIzaSyD3zzSg0laI3ju_J8mB-cFpCW9GEEvXUNk',
-  authDomain: 'spendpause-gh.firebaseapp.com',
-  messagingSenderId: '2192585264',
+  projectId: 'fb-ailogic26vrt-3233',
+  appId: '1:906318528266:web:c1c6757fa392896c4a84f3',
+  storageBucket: 'fb-ailogic26vrt-3233.firebasestorage.app',
+  apiKey: 'AIzaSyDaDmK3XmHOrjmSbUuYs117Fg-C-vC57ls',
+  authDomain: 'fb-ailogic26vrt-3233.firebaseapp.com',
+  messagingSenderId: '906318528266',
 };
 
 const app = initializeApp(firebaseConfig);
@@ -98,15 +98,15 @@ if (parsed.amountMinor !== 10000 || parsed.currency !== 'GHS') {
 }
 
 console.log('3. Testing Google Search grounding (Find a cheaper option)...');
-for (const modelName of ['gemini-3.8-flash', 'gemini-3.5-flash-lite']) {
+for (const modelName of ['gemini-3.5-flash-lite', 'gemini-3.8-flash']) {
   try {
     const searchModel = getGenerativeModel(ai, {
       model: modelName,
       tools: [{ googleSearch: {} }],
-      generationConfig: { temperature: 0.2, maxOutputTokens: 256 },
+      generationConfig: { temperature: 0.2, maxOutputTokens: 1024 },
     });
     const searchResult = await searchModel.generateContent(
-      'Find 2 affordable wireless earbuds alternatives under GHS 100 or USD 15.'
+      'Search the web for 2 current affordable wireless earbuds alternatives under $20 USD with brand names and prices.'
     );
     const gm = searchResult.response.candidates?.[0]?.groundingMetadata;
     console.log(
