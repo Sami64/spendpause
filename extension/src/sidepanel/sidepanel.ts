@@ -346,8 +346,11 @@ async function renderOnlineSearchResult(): Promise<void> {
   if (!result) return;
 
   if (result.errorMessage) {
+    const cleanError = result.errorMessage.includes('[429')
+      ? 'Google Search grounding quota is unavailable on the Spark free tier. Tap Retry after enabling Blaze billing.'
+      : result.errorMessage;
     container.innerHTML = `
-      <div class="muted">Online search unavailable: ${escapeHtml(result.errorMessage)}</div>
+      <div class="muted">${escapeHtml(cleanError)}</div>
       <button id="btn-retry-search" class="btn tiny">Retry search</button>
     `;
     document

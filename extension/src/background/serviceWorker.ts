@@ -155,6 +155,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             suggestedCategory,
           });
 
+          if (sender.tab?.id !== undefined) {
+            const stored = await chrome.storage.local.get('spendpause_live_checkout');
+            const prev = stored.spendpause_live_checkout as Record<string, any> | undefined;
+            if (prev && prev.tabId === sender.tab.id && prev.parsed) {
+              await chrome.storage.local.set({
+                spendpause_live_checkout: {
+                  ...prev,
+                  checkedAt: new Date().toISOString(),
+                  parsed: {
+                    ...prev.parsed,
+                    amountMinor,
+                    currency,
+                    needsManualTotal: false,
+                    inferenceSource: 'MANUAL',
+                    sourceLabel: 'Entered manually',
+                  },
+                  impact,
+                },
+              });
+            }
+          }
+
           sendResponse({ ok: true, impact, summary });
           return;
         }

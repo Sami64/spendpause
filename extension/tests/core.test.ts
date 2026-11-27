@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { formatMinorUnits, parseCurrencyAmountToMinor } from '../src/core/money';
 import { sanitizeCheckoutPayload } from '../src/core/sanitizer';
 import { calculateBudgetImpact } from '../src/core/budgetMath';
+import { extractLabeledAmountFromText } from '../src/core/checkoutDetector';
 import type { BudgetSummarySync } from '../src/core/types';
 
 describe('Money minor units & formatting', () => {
@@ -146,5 +147,48 @@ describe('Budget impact calculations (SpendPause timeline)', () => {
     });
     expect(mismatch.currencyMismatch).toBe(true);
     expect(mismatch.projectedAfterPurchaseMinor).toBeNull();
+  });
+});
+
+describe('Real-store checkout text extraction (Amazon & Microsoft)', () => {
+  it('extracts inline Amazon "Order total: GHS 673.61" and skips Total before tax', () => {
+    const amazonText = [
+      'Items (3): GHS 587.08',
+      'Total before tax: GHS 587.08',
+      'Estimated tax to be collected: GHS 52.20',
+      'Order total: GHS 673.61',
+    ].join('\n');
+
+    const line = extractLabeledAmountFromText(
+      amazonText,
+      /\b(order\s+total|grand\s+total|total\s+to\s+pay|amount\s+due)\b/i,
+      /\b(subtotal|before\s+tax)\b/i
+    );
+    expect(parseCurrencyAmountToMinor(line, 'USD')).toEqual({
+      amountMinor: 67361,
+      currency: 'GHS',
+    });
+  });
+
+  it('extracts two-line Microsoft "Total:\\n$548.74"', () => {
+    const msText = [
+      'Order summary',
+      'Items (1):',
+      '$499.99',
+      'Sales Tax:',
+      '$48.75',
+      'Total:',
+      '$548.74',
+    ].join('\n');
+
+    const line = extractLabeledAmountFromText(
+      msText,
+      /^(?:estimated\s+)?total\s*:?/i,
+      /\b(subtotal|before\s+tax)\b/i
+    );
+    expect(parseCurrencyAmountToMinor(line, 'USD')).toEqual({
+      amountMinor: 54874,
+      currency: 'USD',
+    });
   });
 });

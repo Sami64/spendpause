@@ -21,6 +21,17 @@ const PLACE_ORDER_RE =
 
 const CURRENCY_VALUE_RE = /(?:GH[₵¢]|GHS|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?/i;
 
+function isElementVisible(el: HTMLElement): boolean {
+  if (typeof el.getClientRects === 'function') {
+    if (el.getClientRects().length === 0) return false;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+  }
+  return true;
+}
+
 function isSafeSummaryContainer(el: HTMLElement): boolean {
   if (el.id === 'spendpause-checkout-card-host') return false;
   const classAndId = `${el.id} ${typeof el.className === 'string' ? el.className : ''}`;
@@ -29,6 +40,11 @@ function isSafeSummaryContainer(el: HTMLElement): boolean {
     return false;
   }
   return true;
+}
+
+function hasCurrencyText(el: HTMLElement): boolean {
+  const txt = el.innerText || el.textContent || '';
+  return CURRENCY_VALUE_RE.test(txt);
 }
 
 function findOrderSummaryElement(doc: Document): {
@@ -54,29 +70,32 @@ function findOrderSummaryElement(doc: Document): {
     '.checkout-order-summary',
   ];
   for (const sel of selectors) {
-    const el = doc.querySelector<HTMLElement>(sel);
-    if (el && isSafeSummaryContainer(el)) {
-      return { element: el, explicit: false };
+    const candidates = Array.from(doc.querySelectorAll<HTMLElement>(sel));
+    for (const el of candidates) {
+      if (isSafeSummaryContainer(el) && isElementVisible(el) && hasCurrencyText(el)) {
+        return { element: el, explicit: false };
+      }
     }
   }
 
   // Universal React/SPA fallback (Microsoft Store, Amazon /checkout/p/, Shopify, Stripe):
-  // find a heading/label saying "Order summary" or "Order total:" and walk up to its summary card.
+  // find a visible heading/label saying "Order summary" or "Order total:" and walk up to its summary card.
   const labels = Array.from(
     doc.querySelectorAll<HTMLElement>('h1, h2, h3, h4, strong, div, span, p, td, th')
   );
   for (const el of labels) {
     if (el.children.length > 2) continue;
+    if (!isElementVisible(el)) continue;
     const text = el.textContent?.trim() ?? '';
-    if (!/^(order\s+summary|order\s+total\s*:?)$/i.test(text)) continue;
+    if (!/^(order\s+summary|order\s+total(?:\s*:.*)?)$/i.test(text)) continue;
 
-    let parent: HTMLElement | null = el.parentElement;
+    let parent: HTMLElement | null = el;
     let depth = 0;
     while (parent && parent !== doc.body && depth < 6) {
       const boxText = parent.innerText || parent.textContent || '';
       if (
         CURRENCY_VALUE_RE.test(boxText) &&
-        boxText.length >= 20 &&
+        boxText.length >= 12 &&
         boxText.length <= 2800 &&
         isSafeSummaryContainer(parent)
       ) {
@@ -92,29 +111,32 @@ function findOrderSummaryElement(doc: Document): {
 
 function extractAmountFromRowLabel(
   root: HTMLElement,
-  labelExactRe: RegExp,
+  labelStartRe: RegExp,
   excludeRe?: RegExp
 ): string {
   const nodes = Array.from(
-    root.querySelectorAll<HTMLElement>('div, span, p, td, th, dt, li, strong, b, label')
+    root.querySelectorAll<HTMLElement>('div, span, p, td, th, dt, li, strong, b, label, h1, h2, h3, h4')
   );
   for (const node of nodes) {
-    if (node.children.length > 2) continue;
-    const labelText = node.textContent?.trim() ?? '';
-    if (!labelText || labelText.length > 48) continue;
+    if (node.children.length > 3) continue;
+    if (!isElementVisible(node)) continue;
+    const labelText = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!labelText || labelText.length > 90) continue;
     if (excludeRe && excludeRe.test(labelText)) continue;
-    if (!labelExactRe.test(labelText)) continue;
+    if (!labelStartRe.test(labelText)) continue;
 
+    // Inline match like "Order total: GHS 673.61"
     if (CURRENCY_VALUE_RE.test(labelText)) {
       return labelText;
     }
 
-    // Check next sibling or parent row (handles flex rows & table rows like <div>Total:</div><div>$548.74</div>)
+    // Sibling / parent row match like <div>Total:</div><div>$548.74</div>
     const row = node.parentElement;
     if (row) {
       const rowText = (row.innerText || row.textContent || '').replace(/\s+/g, ' ').trim();
+      if (excludeRe && excludeRe.test(rowText)) continue;
       const match = rowText.match(CURRENCY_VALUE_RE);
-      if (match && rowText.length < 160) {
+      if (match && rowText.length < 180) {
         return `${labelText} ${match[0]}`;
       }
     }
@@ -122,7 +144,7 @@ function extractAmountFromRowLabel(
   return '';
 }
 
-function extractLabeledAmountFromText(
+export function extractLabeledAmountFromText(
   text: string,
   labelPattern: RegExp,
   excludePattern?: RegExp
@@ -151,6 +173,13 @@ export function detectCheckoutFromDocument(
   doc: Document,
   urlString: string
 ): DetectedCheckout | null {
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(urlString);
+  } catch {
+    return null;
+  }
+
   const urlLower = urlString.toLowerCase();
 
   const pageTypeAttr =
@@ -194,7 +223,6 @@ export function detectCheckoutFromDocument(
   }
 
   const summaryRoot = summaryCandidate ?? doc.body;
-  const parsedUrl = new URL(urlString);
   const hostName = parsedUrl.hostname.replace(/^www\./, '');
   const hostBrand = hostName.split('.')[0] ?? 'Store';
   const defaultBrand = hostBrand.charAt(0).toUpperCase() + hostBrand.slice(1);
@@ -209,24 +237,26 @@ export function detectCheckoutFromDocument(
       '[data-item-title], .order-item-title, .line-item-title, .asin-title, [data-testid="item-title"]'
     ) ??
     doc.querySelector(
-      '[data-item-title], .order-item-title, .line-item-title, .asin-title, [data-testid="item-title"], .item-row .a-text-bold, .product__description__name'
+      '[data-item-title], .order-item-title, .line-item-title, .asin-title, [data-testid="item-title"], .item-row .a-text-bold, [data-csa-c-slot-id*="item"] .a-text-bold, .product__description__name'
     );
   const productTitle = productEl?.textContent?.trim() || `${merchantName} Checkout Order`;
 
   const summaryRawText = summaryRoot.innerText || summaryRoot.textContent || '';
+  const bodyRawText = doc.body ? doc.body.innerText || doc.body.textContent || '' : '';
 
   const subtotalText =
     summaryRoot.querySelector('[data-order-subtotal], .order-subtotal')?.textContent?.trim() ||
-    extractAmountFromRowLabel(summaryRoot, /^(?:items?(?:\s*\(\d+\))?|subtotal)\s*:?$/i) ||
-    extractLabeledAmountFromText(summaryRawText, /\b(items?(?:\s*\(\d+\))?|subtotal)\b/i);
+    extractAmountFromRowLabel(summaryRoot, /^(?:items?(?:\s*\(\d+\))?|subtotal)\b/i) ||
+    extractLabeledAmountFromText(summaryRawText, /\b(items?(?:\s*\(\d+\))?|subtotal)\b/i) ||
+    extractLabeledAmountFromText(bodyRawText, /\b(items?(?:\s*\(\d+\))?|subtotal)\b/i);
 
   const shippingText =
     summaryRoot.querySelector('[data-order-shipping], .order-shipping')?.textContent?.trim() ||
-    extractAmountFromRowLabel(summaryRoot, /^(?:shipping(?:\s*&\s*handling)?|delivery)\s*:?$/i) ||
+    extractAmountFromRowLabel(summaryRoot, /^(?:shipping(?:\s*&\s*handling)?|delivery)\b/i) ||
     extractLabeledAmountFromText(summaryRawText, /\b(shipping|delivery|handling)\b/i);
 
   const taxText =
-    extractAmountFromRowLabel(summaryRoot, /^(?:sales\s+tax|estimated\s+tax(?:\s+to\s+be\s+collected)?|vat|tax)\s*:?$/i) ||
+    extractAmountFromRowLabel(summaryRoot, /^(?:sales\s+tax|estimated\s+tax(?:\s+to\s+be\s+collected)?|vat|tax)\b/i) ||
     extractLabeledAmountFromText(summaryRawText, /\b(sales\s+tax|estimated\s+tax|vat|tax)\b/i);
 
   const discountText =
@@ -242,10 +272,10 @@ export function detectCheckoutFromDocument(
     );
 
   const totalText =
-    totalEl?.textContent?.trim() ||
+    (totalEl && isElementVisible(totalEl) ? totalEl.textContent?.trim() : '') ||
     extractAmountFromRowLabel(
       summaryRoot,
-      /^(?:order\s+total|grand\s+total|total\s+to\s+pay|amount\s+due|estimated\s+total|total)\s*:?$/i,
+      /^(?:order\s+total|grand\s+total|total\s+to\s+pay|amount\s+due|estimated\s+total|total)\b/i,
       /\b(subtotal|before\s+tax)\b/i
     ) ||
     extractLabeledAmountFromText(
@@ -255,6 +285,22 @@ export function detectCheckoutFromDocument(
     ) ||
     extractLabeledAmountFromText(
       summaryRawText,
+      /^(?:estimated\s+)?total\s*:?/i,
+      /\b(subtotal|before\s+tax)\b/i
+    ) ||
+    // Whole-page visible fallback (catches Amazon responsive bottom "Order total: GHS 673.61" bar)
+    extractAmountFromRowLabel(
+      doc.body,
+      /^(?:order\s+total|grand\s+total|total\s+to\s+pay|amount\s+due)\b/i,
+      /\b(subtotal|before\s+tax)\b/i
+    ) ||
+    extractLabeledAmountFromText(
+      bodyRawText,
+      /\b(order\s+total|grand\s+total|total\s+to\s+pay|amount\s+due)\b/i,
+      /\b(subtotal|before\s+tax)\b/i
+    ) ||
+    extractLabeledAmountFromText(
+      bodyRawText,
       /^(?:estimated\s+)?total\s*:?/i,
       /\b(subtotal|before\s+tax)\b/i
     );
