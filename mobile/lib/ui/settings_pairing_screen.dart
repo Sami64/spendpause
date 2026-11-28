@@ -200,11 +200,7 @@ class _ChromePairingSettingsState extends State<_ChromePairingSettings> {
                       decoration: const InputDecoration(labelText: 'Email'),
                     ),
                     const SizedBox(height: 8),
-                    TextField(
-                      controller: _passCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(labelText: 'Password'),
-                    ),
+                    SpendPasswordField(controller: _passCtrl, enabled: !_busy),
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,

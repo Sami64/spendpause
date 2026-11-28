@@ -101,8 +101,17 @@ void main() {
         find.widgetWithText(TextField, 'Email'),
         'ama@spendpause.test',
       );
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Password'),
+      final password = find.widgetWithText(TextField, 'Password');
+      await tester.enterText(password, 'password123');
+      expect(tester.widget<TextField>(password).obscureText, isTrue);
+      await tester.tap(find.byTooltip('Show password'));
+      await tester.pump();
+      expect(tester.widget<TextField>(password).obscureText, isFalse);
+      await tester.tap(find.byTooltip('Hide password'));
+      await tester.pump();
+      expect(tester.widget<TextField>(password).obscureText, isTrue);
+      expect(
+        tester.widget<TextField>(password).controller?.text,
         'password123',
       );
       tester.testTextInput.hide();

@@ -210,6 +210,7 @@ summary:has(.row-value:not(:empty))::after { margin-inline-start: .35rem; }
 .btn.ghost:hover:not(:disabled) { background: var(--tint); filter: none; }
 .btn:disabled { opacity: .62; cursor: default; }
 .btn.tiny { min-height: 2.5rem; }
+.btn.icon-button { display: inline-grid; place-items: center; min-inline-size: 2.75rem; padding: 0; }
 .status-text, .muted { line-height: 1.45; }
 .source-link { display: block; width: fit-content; padding-block: .3rem; overflow-wrap: anywhere; }
 .search-copy { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -230,6 +231,16 @@ summary:has(.row-value:not(:empty))::after { margin-inline-start: .35rem; }
   font-size: 1rem;
 }
 .field-group input:user-invalid { border-color: var(--danger); }
+.password-field { position: relative; }
+.password-field input { padding-inline-end: 3.25rem; }
+.password-field .icon-button {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: .125rem;
+  transform: translateY(-50%);
+  outline-offset: -2px;
+}
+.password-field button:not([data-visible]) .password-visibility-slash { display: none; }
 input[type="checkbox"], input[type="radio"] {
   flex: none;
   width: 1rem;

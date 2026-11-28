@@ -820,7 +820,7 @@ class _SetupAuthDialogState extends State<_SetupAuthDialog> {
               textInputAction: TextInputAction.next,
               decoration: const InputDecoration(labelText: 'Email'),
             ),
-            TextField(
+            SpendPasswordField(
               controller: _password,
               enabled: !_busy,
               autofillHints: [
@@ -828,9 +828,7 @@ class _SetupAuthDialogState extends State<_SetupAuthDialog> {
                     ? AutofillHints.newPassword
                     : AutofillHints.password,
               ],
-              obscureText: true,
               onSubmitted: (_) => _submit(),
-              decoration: const InputDecoration(labelText: 'Password'),
             ),
             if (_error case final message?)
               Semantics(

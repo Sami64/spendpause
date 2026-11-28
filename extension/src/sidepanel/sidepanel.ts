@@ -82,7 +82,17 @@ async function getActiveTab(): Promise<chrome.tabs.Tab | null> {
   return tab ?? null;
 }
 
+function setPasswordVisible(visible: boolean): void {
+  byId<HTMLInputElement>('auth-password').type = visible ? 'text' : 'password';
+  const toggle = byId('btn-toggle-password');
+  const label = visible ? 'Hide password' : 'Show password';
+  toggle.setAttribute('aria-label', label);
+  toggle.title = label;
+  toggle.toggleAttribute('data-visible', visible);
+}
+
 function setView(view: 'overview' | 'settings', pairing = false): void {
+  setPasswordVisible(false);
   const settings = view === 'settings';
   byId('overview-view').hidden = settings;
   byId('settings-view').hidden = !settings;
@@ -99,6 +109,7 @@ function setView(view: 'overview' | 'settings', pairing = false): void {
 }
 
 function showSetupStep(step: SetupStep): void {
+  setPasswordVisible(false);
   setupStep = step;
   const setup = byId('setup-view');
   setup.hidden = false;
@@ -713,9 +724,16 @@ async function init(): Promise<void> {
   const signIn = byId<HTMLButtonElement>('btn-signin');
   const signUp = byId<HTMLButtonElement>('btn-signup');
   const password = byId<HTMLInputElement>('auth-password');
+  const passwordToggle = byId<HTMLButtonElement>('btn-toggle-password');
+  passwordToggle.addEventListener('click', () => setPasswordVisible(password.type === 'password'));
+  const authSection = byId<HTMLDetailsElement>('auth-section');
+  authSection.addEventListener('toggle', () => {
+    if (!authSection.open) setPasswordVisible(false);
+  });
   auth.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (signIn.disabled) return;
+    setPasswordVisible(false);
     const create = (event as SubmitEvent).submitter === signUp;
     const email = byId<HTMLInputElement>('auth-email').value.trim();
     const status = byId('auth-status');
@@ -724,7 +742,7 @@ async function init(): Promise<void> {
       password.focus();
       return;
     }
-    signIn.disabled = signUp.disabled = true;
+    signIn.disabled = signUp.disabled = passwordToggle.disabled = true;
     status.textContent = create ? 'Creating your account…' : 'Signing in…';
     try {
       await signInWithEmail(email, password.value, create);
@@ -744,7 +762,7 @@ async function init(): Promise<void> {
       status.textContent = create ? 'Couldn’t create an account. Check your details and try again.'
         : 'Couldn’t sign in. Check your email and password.';
     } finally {
-      signIn.disabled = signUp.disabled = false;
+      signIn.disabled = signUp.disabled = passwordToggle.disabled = false;
     }
   });
 

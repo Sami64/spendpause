@@ -14,7 +14,12 @@
         <img class="mark mark-dark" src="icons/mark-dark.png" alt="" width="30" height="20" />
         <span>Spend<span class="brand-green">Pause</span></span>
       </div>
-      <button id="btn-settings" type="button" hidden class="btn ghost" aria-controls="settings-view">Settings</button>
+      <button id="btn-settings" type="button" class="btn ghost icon-button" aria-label="Settings" title="Settings" aria-controls="settings-view" hidden>
+        <svg aria-hidden="true" focusable="false" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">
+          <path d="M10 3h4l.5 2.5 1.9 1.1 2.4-.8 2 3.5-1.9 1.7v2l1.9 1.7-2 3.5-2.4-.8-1.9 1.1L14 21h-4l-.5-2.5-1.9-1.1-2.4.8-2-3.5L5.1 13v-2L3.2 9.3l2-3.5 2.4.8 1.9-1.1L10 3Z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      </button>
       <button id="btn-overview" type="button" class="btn ghost" aria-controls="overview-view" hidden>Back to overview</button>
     </header>
 
@@ -154,7 +159,16 @@
                 <label for="auth-email">Email</label>
                 <input id="auth-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required />
                 <label for="auth-password">Password</label>
-                <input id="auth-password" name="password" type="password" autocomplete="current-password" required />
+                <div class="password-field">
+                  <input id="auth-password" name="password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required />
+                  <button id="btn-toggle-password" type="button" class="btn ghost icon-button" aria-label="Show password" title="Show password" aria-controls="auth-password">
+                    <svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" />
+                      <circle cx="12" cy="12" r="2.8" />
+                      <path class="password-visibility-slash" d="M3.5 3.5 20.5 20.5" />
+                    </svg>
+                  </button>
+                </div>
               </div>
               <div class="btn-row">
                 <button id="btn-signin" type="submit" class="btn primary">Sign in</button>

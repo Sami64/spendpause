@@ -140,6 +140,58 @@ ThemeData spendTheme(Brightness brightness) {
   );
 }
 
+class SpendPasswordField extends StatefulWidget {
+  const SpendPasswordField({
+    super.key,
+    required this.controller,
+    this.enabled = true,
+    this.autofillHints,
+    this.onSubmitted,
+  });
+
+  final TextEditingController controller;
+  final bool enabled;
+  final Iterable<String>? autofillHints;
+  final ValueChanged<String>? onSubmitted;
+
+  @override
+  State<SpendPasswordField> createState() => _SpendPasswordFieldState();
+}
+
+class _SpendPasswordFieldState extends State<SpendPasswordField> {
+  bool _visible = false;
+
+  @override
+  void didUpdateWidget(SpendPasswordField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) _visible = false;
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: widget.controller,
+    enabled: widget.enabled,
+    autofillHints: widget.autofillHints,
+    keyboardType: TextInputType.visiblePassword,
+    autocorrect: false,
+    enableSuggestions: false,
+    obscureText: !_visible,
+    onSubmitted: widget.onSubmitted,
+    decoration: InputDecoration(
+      labelText: 'Password',
+      suffixIcon: IconButton(
+        tooltip: _visible ? 'Hide password' : 'Show password',
+        onPressed: widget.enabled
+            ? () => setState(() => _visible = !_visible)
+            : null,
+        icon: Icon(
+          _visible ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+        ),
+      ),
+    ),
+  );
+}
+
 class SpendWordmark extends StatelessWidget {
   const SpendWordmark({super.key, this.size = 24});
 
