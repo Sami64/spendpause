@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_common_ffi.dart';
 
@@ -19,7 +20,11 @@ class FakeVerifiedNativeAiGateway implements SpendPauseAiGateway {
   final InferenceSource purchaseCheckSource;
 
   @override
-  Future<NativeAiDiagnostics> getDiagnostics() async => const NativeAiDiagnostics(
+  Future<void> downloadLocalModel() async {}
+
+  @override
+  Future<NativeAiDiagnostics> getDiagnostics() async =>
+      const NativeAiDiagnostics(
         platform: 'android',
         localModelAvailable: true,
         localModelDescription: 'Gemini Nano 4 (PREVIEW)',
@@ -44,7 +49,9 @@ class FakeVerifiedNativeAiGateway implements SpendPauseAiGateway {
       modelName: receiptSource == InferenceSource.onDevice
           ? 'gemini-nano-4-preview'
           : null,
-      sourceHash: NativeSpendPauseAiGateway.computeSourceHash(rawText ?? 'rcpt'),
+      sourceHash: NativeSpendPauseAiGateway.computeSourceHash(
+        rawText ?? 'rcpt',
+      ),
       sourceChannel: sourceChannel,
       rawSnippet: rawText,
     );
@@ -78,19 +85,18 @@ class FakeVerifiedNativeAiGateway implements SpendPauseAiGateway {
     required String productTitle,
     required String currency,
     required int currentAmountMinor,
-  }) async =>
-      const OnlineAlternativesResult(
-        query: 'Studio Lite Wireless Earbuds',
-        summaryText: '• Option A: Basic Wireless Buds — GH₵75\n• Option B: Pocket Pods — GH₵82',
-        sources: [
-          SearchSourceLink(title: 'Shop Demo GH', uri: 'https://example.com/buds'),
-        ],
-        searchSuggestionsHtml: '<div>Google Search Suggestions</div>',
-      );
+  }) async => const OnlineAlternativesResult(
+    query: 'Studio Lite Wireless Earbuds',
+    summaryText: '• Option A: Basic Wireless Buds — GH₵75\n• Option B: Pocket Pods — GH₵82',
+    sources: [
+      SearchSourceLink(title: 'Shop Demo GH', uri: 'https://example.com/buds'),
+    ],
+    searchSuggestionsHtml: '<div>Google Search Suggestions</div>',
+  );
 
   @override
-  Future<({String? text, String? imagePath})?> consumePendingSharedContent() async =>
-      null;
+  Future<({String? text, String? imagePath})?>
+  consumePendingSharedContent() async => null;
 }
 
 void main() {
@@ -146,7 +152,10 @@ void main() {
       rawText: 'Debit Alert: GHS 80.00 spent at Makola Fresh Mart',
     );
     expect(draft1.inferenceSource, InferenceSource.onDevice);
-    expect(draft1.inferenceSource.receiptBadgeLabel, 'Processed on this device');
+    expect(
+      draft1.inferenceSource.receiptBadgeLabel,
+      'Processed on this device',
+    );
     expect(controller.primaryTrackedBalanceMinor, 70000);
     expect(controller.transactions, isEmpty);
 
@@ -192,7 +201,8 @@ void main() {
     );
     expect(check.amountMinor, 10000);
     expect(check.inferenceSource.purchaseCheckBadgeLabel, 'On-device AI');
-    final projectedAfter = controller.primaryTrackedBalanceMinor! - check.amountMinor!;
+    final projectedAfter =
+        controller.primaryTrackedBalanceMinor! - check.amountMinor!;
     expect(projectedAfter, 52000);
 
     await controller.pausePurchase24h(
@@ -211,18 +221,20 @@ void main() {
     await db.close();
   });
 
-  test('Checkpoint 2: Cloud-eligible sanitizer strips private fields & balances', () {
-    final clean = PurchaseSanitizer.sanitize(
-      merchantName: 'SpendPause Market',
-      productTitle: 'Earbuds',
-      visibleSummaryText:
-          'Tracked balance: GH₵620\nCard number: 4242 4242 4242 4242\nContact: ama@example.com\nOrder Total: GH₵100.00',
-      totalMinor: 10000,
-    );
+  test(
+    'Checkpoint 2: Cloud-eligible sanitizer strips private fields & balances',
+    () {
+      final clean = PurchaseSanitizer.sanitize(
+        merchantName: 'SpendPause Market',
+        productTitle: 'Earbuds',
+        visibleSummaryText: 'Tracked balance: GH₵620\nCard number: 4242 4242 4242 4242\nContact: ama@example.com\nOrder Total: GH₵100.00',
+        totalMinor: 10000,
+      );
 
-    expect(clean.visibleSummaryText, isNot(contains('620')));
-    expect(clean.visibleSummaryText, isNot(contains('4242')));
-    expect(clean.visibleSummaryText, isNot(contains('ama@example.com')));
-    expect(clean.visibleSummaryText, contains('Order Total: GH₵100.00'));
-  });
+      expect(clean.visibleSummaryText, isNot(contains('620')));
+      expect(clean.visibleSummaryText, isNot(contains('4242')));
+      expect(clean.visibleSummaryText, isNot(contains('ama@example.com')));
+      expect(clean.visibleSummaryText, contains('Order Total: GH₵100.00'));
+    },
+  );
 }

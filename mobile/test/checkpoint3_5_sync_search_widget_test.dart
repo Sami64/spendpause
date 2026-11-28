@@ -1,20 +1,20 @@
 import 'dart:io';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_test/flutter_test.dart';
-import 'package:sqflite_common_ffi/sqflite_common_ffi.dart';
 
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:spendpause_mobile/data/firebase_sync_service.dart';
 import 'package:spendpause_mobile/data/local_database.dart';
 import 'package:spendpause_mobile/data/spendpause_controller.dart';
 import 'package:spendpause_mobile/main.dart';
+import 'package:sqflite_common_ffi/sqflite_common_ffi.dart';
 
-import 'checkpoint2_mobile_actions_test.dart';
+import 'checkpoint2_mobile_actions_test.dart' show FakeVerifiedNativeAiGateway;
 
 void main() {
   sqfliteFfiInit();
 
   testWidgets(
-    'Integrated UI flow: Onboarding GH₵700 -> Receipt GH₵80 -> GH₵620 -> Check GH₵100 -> GH₵520 -> Wait 24h -> Opt-in Sync & Revoke',
+    'Real entry controls lead to the synced balance and paused purchase',
     (tester) async {
       late SpendPauseLocalDatabase db;
       late NoopSyncGateway sync;
@@ -38,101 +38,238 @@ void main() {
       await tester.pumpWidget(SpendPauseApp(controller: controller));
       await tester.pumpAndSettle();
 
-      // Step 1: Onboarding — Continue locally, keep GH₵550 Bank + GH₵100 MoMo + GH₵50 Cash, None right now for bills
+      Future<void> reach(Finder finder) async {
+        if (finder.evaluate().isEmpty) {
+          await tester.scrollUntilVisible(
+            finder,
+            180,
+            scrollable: find.byType(Scrollable).first,
+          );
+        } else {
+          await tester.ensureVisible(finder);
+        }
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> waitFor(bool Function() ready) async {
+        for (var i = 0; i < 160 && !ready(); i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 16)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(ready(), isTrue);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> enter(Key key, String value) async {
+        final field = find.byKey(key);
+        await reach(field);
+        await tester.enterText(field, value);
+        tester.testTextInput.hide();
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.byKey(const Key('onboarding_sign_in')), findsNothing);
+      expect(find.text('Choose your theme'), findsNothing);
       await tester.tap(find.byKey(const Key('onboarding_continue_local')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('onboarding_next_to_bills')));
+      expect(find.text('Your account'), findsOneWidget);
+
+      await tester.tap(find.text('Create account'));
       await tester.pumpAndSettle();
-      await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('onboarding_finish_btn')));
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-      });
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
 
-      // Home shows GH₵700 tracked
-      expect(find.text('GH₵700 tracked'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('onboarding_account_continue')));
+      await tester.pumpAndSettle();
+      expect(find.text('Choose your theme'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
 
-      // Step 2: Log a transaction using GH₵80 fixture -> confirms to GH₵620 tracked
+      await tester.tap(find.byKey(const Key('onboarding_sign_in')));
+      await tester.pumpAndSettle();
+      final signIn = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Sign in'),
+      );
+      await tester.tap(signIn);
+      await tester.pumpAndSettle();
+      expect(find.text('Enter your email and password.'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Email'),
+        'ama@spendpause.test',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Password'),
+        'password123',
+      );
+      tester.testTextInput.hide();
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => tester.tap(signIn));
+      await waitFor(() => find.text('Choose your theme').evaluate().isNotEmpty);
+      expect(sync.currentEmail, 'ama@spendpause.test');
+      expect(sync.lastPublishedSummary, isNull);
+
+      await tester.runAsync(() => tester.tap(find.text('Dark')));
+      await waitFor(
+        () =>
+            tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode ==
+            ThemeMode.dark,
+      );
+      await tester.runAsync(controller.load);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+        ThemeMode.dark,
+      );
+
+      final themeContinue = find.byKey(const Key('onboarding_theme_continue'));
+      await tester.tap(themeContinue);
+      await tester.pumpAndSettle();
+      expect(find.text('Ready to use'), findsOneWidget);
+      final aiContinue = find.byKey(const Key('onboarding_ai_continue'));
+      await tester.tap(aiContinue);
+      await tester.pumpAndSettle();
+
+      await enter(const Key('onboarding_bank_field'), '550');
+      await enter(const Key('onboarding_momo_field'), '100');
+      await enter(const Key('onboarding_cash_field'), '50');
+      final currency = find.byKey(const Key('onboarding_currency'));
+      await reach(currency);
+      await tester.tap(currency);
+      await tester.pumpAndSettle();
+      expect(find.text('Ghana cedi'), findsOneWidget);
+      await tester.tap(find.text('US dollar'));
+      await tester.pumpAndSettle();
+      expect(find.text(r'$700'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      await tester.tap(aiContinue);
+      await tester.pumpAndSettle();
+      expect(find.text(r'$700'), findsOneWidget);
+
+      await tester.tap(currency);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ghana cedi'));
+      await tester.pumpAndSettle();
+      expect(find.text('GH₵700'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      final finish = find.byKey(const Key('onboarding_finish_btn'));
+      await reach(finish);
+      await tester.runAsync(() => tester.tap(finish));
+      await waitFor(
+        () => find.byKey(const Key('home_log_tx_btn')).evaluate().isNotEmpty,
+      );
+      expect(find.text('GH₵700'), findsWidgets);
+      expect(controller.primaryTrackedBalanceMinor, 70000);
+
       await tester.tap(find.byKey(const Key('home_log_tx_btn')));
       await tester.pumpAndSettle();
-
-      await tester.runAsync(() async {
-        await tester.tap(find.text('Load GH₵80 fixture'));
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-      });
+      await tester.tap(find.text('Use a receipt'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('draft_source_badge')),
-        200,
-        scrollable: find.descendant(
-          of: find.byType(ListView),
-          matching: find.byType(Scrollable),
-        ).first,
+      await tester.tap(find.text('Paste receipt text'));
+      await tester.pumpAndSettle();
+      final receiptText = find.byKey(const Key('receipt_paste_field'));
+      await tester.enterText(
+        receiptText,
+        'Receipt: GHS 80.00 at Makola Fresh Mart',
       );
+      tester.testTextInput.hide();
+      await tester.pumpAndSettle();
+      final draftButton = find.text('Read receipt');
+      await reach(draftButton);
+      await tester.runAsync(() => tester.tap(draftButton));
+      await tester.pump();
+      final amountField = find.byKey(const Key('draft_amount_field'));
+      await waitFor(
+        () =>
+            amountField.evaluate().isNotEmpty &&
+            tester.widget<TextField>(amountField).controller!.text == '80.00',
+      );
+      final draftSource = find.byKey(const Key('draft_source_badge'));
+      await reach(draftSource);
       expect(find.text('Processed on this device'), findsOneWidget);
 
-      await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('confirm_transaction_btn')));
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-      });
-      await tester.pumpAndSettle();
+      final confirm = find.byKey(const Key('confirm_transaction_btn'));
+      await reach(confirm);
+      await tester.runAsync(() => tester.tap(confirm));
+      await waitFor(() => find.text('GH₵620').evaluate().isNotEmpty);
+      expect(find.text('GH₵620'), findsWidgets);
 
-      expect(find.text('GH₵620 tracked'), findsOneWidget);
-
-      // Step 3: Sign in & opt in to sync -> verifies budgetSummary payload has GH₵620 (62000) and NO individual accounts/ledger
-      await tester.runAsync(() async {
-        await sync.signIn(email: 'ama@spendpause.test', password: 'password123');
-        await controller.setSharingEnabled(true);
-      });
-      expect(sync.lastPublishedSummary, isNotNull);
+      await tester.runAsync(() => controller.setSharingEnabled(true));
       expect(sync.lastPublishedSummary!['sharingEnabled'], isTrue);
       expect(sync.lastPublishedSummary!['trackedBalanceMinor'], 62000);
       expect(sync.lastPublishedSummary!.containsKey('accounts'), isFalse);
       expect(sync.lastPublishedSummary!.containsKey('transactions'), isFalse);
 
-      // Step 4: Check a purchase for GH₵100 -> shows GH₵520 after purchase & On-device AI -> Wait 24 hours preserves GH₵620
       await tester.tap(find.byKey(const Key('home_check_purchase_btn')));
       await tester.pumpAndSettle();
+      await enter(const Key('check_product_field'), 'Wireless earbuds');
+      await enter(const Key('check_amount_field'), '100');
+      final preview = find.byKey(const Key('run_purchase_check_btn'));
+      await reach(preview);
+      await tester.runAsync(() => tester.tap(preview));
+      await tester.pump();
+      await waitFor(() => find.text('Check price').evaluate().isNotEmpty);
 
-      await tester.runAsync(() async {
-        await tester.tap(find.text('GH₵100 fixture'));
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-      });
-      await tester.pumpAndSettle();
-
+      await reach(find.byKey(const Key('projected_after_purchase_text')));
       expect(find.text('GH₵520 after purchase'), findsOneWidget);
       expect(find.text('On-device AI'), findsOneWidget);
 
-      await tester.ensureVisible(find.byKey(const Key('wait_24h_btn')));
-      await tester.pumpAndSettle();
-      await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('wait_24h_btn')));
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-      });
-      await tester.pumpAndSettle();
-
+      final pause = find.byKey(const Key('wait_24h_btn'));
+      await reach(pause);
+      await tester.runAsync(() => tester.tap(pause));
+      await waitFor(() => sync.remotePaused.isNotEmpty);
       expect(sync.remotePaused.length, 1);
       expect(controller.primaryTrackedBalanceMinor, 62000);
 
-      // Step 5: Tap Find a cheaper option -> displays Online search badge & sources
-      await tester.ensureVisible(find.byKey(const Key('find_cheaper_btn')));
-      await tester.pumpAndSettle();
-      await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('find_cheaper_btn')));
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-      });
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Online search'));
+      final alternatives = find.byKey(const Key('find_cheaper_btn'));
+      await reach(alternatives);
+      await tester.runAsync(() => tester.tap(alternatives));
+      await tester.pump();
+      await waitFor(
+        () => find.text('Look for a lower price').evaluate().isNotEmpty,
+      );
+      await reach(find.text('Online search'));
       expect(find.text('Online search'), findsOneWidget);
 
-      // Step 6: Revoking sharing sets sharingEnabled=false and clears trackedBalanceMinor
-      await tester.runAsync(() async {
-        await controller.setSharingEnabled(false);
-      });
+      await tester.runAsync(() => controller.setSharingEnabled(false));
       expect(sync.lastPublishedSummary!['sharingEnabled'], isFalse);
       expect(sync.lastPublishedSummary!['trackedBalanceMinor'], isNull);
 
-      await tester.runAsync(() => db.close());
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Budget').last);
+      await tester.pumpAndSettle();
+      for (final action in ['Add bill', 'Add limit']) {
+        final add = find.text(action);
+        await reach(add);
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byTooltip('Budget settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Payday'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), '28');
+      tester.testTextInput.hide();
+      await tester.pumpAndSettle();
+      final savePayday = find.widgetWithText(FilledButton, 'Save');
+      expect(tester.widget<FilledButton>(savePayday).onPressed, isNotNull);
+      await tester.runAsync(() => tester.tap(savePayday));
+      await waitFor(
+        () => find.text('Day 28 of each month').evaluate().isNotEmpty,
+      );
+      expect(controller.paydayDayOfMonth, 28);
+      await tester.runAsync(db.close);
     },
   );
 }

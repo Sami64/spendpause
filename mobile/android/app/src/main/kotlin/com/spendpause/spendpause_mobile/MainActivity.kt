@@ -28,6 +28,8 @@ class MainActivity : FlutterActivity() {
     private val notifPermissionReqCode = 4091
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var aiAdapter: SpendPauseAiAdapter
+    private var systemSplashExited = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+    private var splashReply: MethodChannel.Result? = null
 
     private var pendingSharedText: String? = null
     private var pendingSharedImagePath: String? = null
@@ -35,6 +37,14 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener {
+                it.remove()
+                systemSplashExited = true
+                splashReply?.success(null)
+                splashReply = null
+            }
+        }
         aiAdapter = SpendPauseAiAdapter(applicationContext)
         handleIncomingShareIntent(intent)
     }
@@ -74,6 +84,16 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.spendpause.app/launch")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "waitForSystemSplash") {
+                    result.notImplemented()
+                } else if (systemSplashExited) {
+                    result.success(null)
+                } else {
+                    splashReply = result
+                }
+            }
         if (!::aiAdapter.isInitialized) {
             aiAdapter = SpendPauseAiAdapter(applicationContext)
         }
@@ -87,6 +107,17 @@ class MainActivity : FlutterActivity() {
                                 result.success(aiAdapter.getDiagnostics())
                             } catch (e: Throwable) {
                                 result.error("DIAGNOSTICS_ERROR", e.message, null)
+                            }
+                        }
+                    }
+
+                    "downloadLocalModel" -> {
+                        scope.launch {
+                            try {
+                                aiAdapter.downloadLocalModel()
+                                result.success(null)
+                            } catch (e: Exception) {
+                                result.error("MODEL_DOWNLOAD_ERROR", e.message, null)
                             }
                         }
                     }

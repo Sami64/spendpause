@@ -1,15 +1,18 @@
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoIcons, CupertinoTabBar;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/spendpause_controller.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
 import 'bills_limits_screen.dart';
-import 'check_purchase_screen.dart';
+import 'home_overview.dart';
 import 'log_transaction_screen.dart';
 import 'paused_items_screen.dart';
-import 'pending_drafts_section.dart';
 import 'review_screen.dart';
 import 'settings_pairing_screen.dart';
+import 'spend_style.dart';
 import 'transactions_screen.dart';
 
 class HomeShell extends StatefulWidget {
@@ -24,6 +27,29 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _tabIndex = 0;
   bool _checkingShare = false;
+
+  static const _labels = ['Home', 'Activity', 'Budget', 'Paused', 'Review'];
+  static const _icons = [
+    Icons.home_outlined,
+    Icons.receipt_long_outlined,
+    Icons.calendar_today_outlined,
+    Icons.pause_circle_outline,
+    Icons.bar_chart_outlined,
+  ];
+  static const _selectedIcons = [
+    Icons.home_rounded,
+    Icons.receipt_long_rounded,
+    Icons.calendar_today_rounded,
+    Icons.pause_circle_filled_rounded,
+    Icons.bar_chart_rounded,
+  ];
+  static const _iosIcons = [
+    CupertinoIcons.house,
+    CupertinoIcons.list_bullet,
+    CupertinoIcons.calendar,
+    CupertinoIcons.pause_circle,
+    CupertinoIcons.chart_bar,
+  ];
 
   @override
   void initState() {
@@ -70,12 +96,17 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final nameCtrl = TextEditingController(text: 'Bank');
     final amountCtrl = TextEditingController();
     var type = AccountType.bank;
+    const accountNames = {
+      AccountType.bank: 'Bank',
+      AccountType.momo: 'MoMo',
+      AccountType.cash: 'Cash',
+    };
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Add an account'),
+          title: const Text('Add account'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -88,16 +119,24 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 initialValue: type,
                 decoration: const InputDecoration(labelText: 'Type'),
                 items: AccountType.values
-                    .map((t) => DropdownMenuItem(value: t, child: Text(t.name)))
+                    .map(
+                      (t) => DropdownMenuItem(
+                        value: t,
+                        child: Text(accountNames[t]!),
+                      ),
+                    )
                     .toList(),
                 onChanged: (v) => setModalState(() => type = v ?? type),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: amountCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: InputDecoration(
-                  labelText: 'Opening balance (${widget.controller.primaryCurrency})',
+                  labelText:
+                      'Starting balance (${widget.controller.primaryCurrency})',
                 ),
               ),
             ],
@@ -118,7 +157,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   AccountRecord(
                     id: 'acc_${DateTime.now().microsecondsSinceEpoch}',
                     name: nameCtrl.text.trim().isEmpty
-                        ? type.name
+                        ? accountNames[type]!
                         : nameCtrl.text.trim(),
                     type: type,
                     currency: parsed.currency,
@@ -139,251 +178,125 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isApple = theme.platform == TargetPlatform.iOS;
+    final largeLabels = MediaQuery.textScalerOf(context).scale(12) > 15.6;
 
-    final pages = [
-      _HomeDashboardTab(
+    final page = switch (_tabIndex) {
+      0 => HomeOverview(
         controller: c,
         onAddAccount: () => _showAddAccountDialog(context),
+        onActivity: () => _selectTab(1),
       ),
-      TransactionsScreen(controller: c),
-      BillsLimitsScreen(controller: c),
-      PausedItemsScreen(controller: c),
-      ReviewScreen(controller: c),
-    ];
+      1 => TransactionsScreen(controller: c),
+      2 => BillsLimitsScreen(controller: c),
+      3 => PausedItemsScreen(controller: c),
+      _ => ReviewScreen(controller: c),
+    };
+    final content = SafeArea(
+      top: false,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: SpendPageTransition(
+            child: KeyedSubtree(key: ValueKey(_tabIndex), child: page),
+          ),
+        ),
+      ),
+    );
 
+    final settings = IconButton(
+      tooltip: 'Settings',
+      icon: Icon(isApple ? CupertinoIcons.settings : Icons.settings_outlined),
+      onPressed: () => Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => SettingsPairingScreen(controller: c)),
+      ),
+    );
+    final expanded = MediaQuery.sizeOf(context).width >= 760;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('SpendPause'),
-        actions: [
-          IconButton(
-            tooltip: 'Pairing, Sync & Privacy',
-            icon: const Icon(Icons.devices_other),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => SettingsPairingScreen(controller: c),
+        title: const SpendWordmark(),
+        centerTitle: false,
+        actions: [settings, const SizedBox(width: 8)],
+      ),
+      body: expanded
+          ? Row(
+              children: [
+                SafeArea(
+                  top: false,
+                  child: NavigationRail(
+                    selectedIndex: _tabIndex,
+                    onDestinationSelected: _selectTab,
+                    backgroundColor: scheme.surface,
+                    indicatorColor: scheme.primaryContainer,
+                    labelType: NavigationRailLabelType.all,
+                    destinations: [
+                      for (var i = 0; i < _labels.length; i++)
+                        NavigationRailDestination(
+                          icon: Icon(_icons[i]),
+                          selectedIcon: Icon(
+                            _selectedIcons[i],
+                            color: scheme.primary,
+                          ),
+                          label: Text(_labels[i]),
+                        ),
+                    ],
+                  ),
                 ),
-              );
-            },
-          ),
-        ],
-      ),
-      body: pages[_tabIndex],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.list_alt), label: 'Transactions'),
-          NavigationDestination(icon: Icon(Icons.event_note), label: 'Bills & Limits'),
-          NavigationDestination(icon: Icon(Icons.pause_circle_outline), label: 'Paused'),
-          NavigationDestination(icon: Icon(Icons.bar_chart), label: 'Review'),
-        ],
-      ),
+                const VerticalDivider(width: 1),
+                Expanded(child: content),
+              ],
+            )
+          : content,
+      bottomNavigationBar: expanded
+          ? null
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: scheme.outlineVariant)),
+              ),
+              child: isApple
+                  ? CupertinoTabBar(
+                      currentIndex: _tabIndex,
+                      onTap: _selectTab,
+                      backgroundColor: scheme.surface,
+                      activeColor: scheme.primary,
+                      inactiveColor: scheme.onSurfaceVariant,
+                      items: [
+                        for (var i = 0; i < _labels.length; i++)
+                          BottomNavigationBarItem(
+                            icon: Icon(_iosIcons[i]),
+                            label: _labels[i],
+                          ),
+                      ],
+                    )
+                  : NavigationBar(
+                      selectedIndex: _tabIndex,
+                      onDestinationSelected: _selectTab,
+                      labelBehavior: largeLabels
+                          ? NavigationDestinationLabelBehavior.onlyShowSelected
+                          : NavigationDestinationLabelBehavior.alwaysShow,
+                      destinations: [
+                        for (var i = 0; i < _labels.length; i++)
+                          NavigationDestination(
+                            icon: Icon(_icons[i]),
+                            selectedIcon: Icon(
+                              _selectedIcons[i],
+                              color: scheme.primary,
+                            ),
+                            label: _labels[i],
+                          ),
+                      ],
+                    ),
+            ),
     );
   }
-}
 
-class _HomeDashboardTab extends StatelessWidget {
-  const _HomeDashboardTab({
-    required this.controller,
-    required this.onAddAccount,
-  });
-
-  final SpendPauseController controller;
-  final VoidCallback onAddAccount;
-
-  @override
-  Widget build(BuildContext context) {
-    final trackedByCurrency = controller.trackedTotalsByCurrency;
-    final expensesByCurrency = controller.expensesByCurrency;
-    final upcomingBills = controller.primaryUpcomingBillsMinor;
-    final projectedAfterBills = controller.projectedAfterBillsMinor;
-    final limits = controller.currentCategoryLimitStatuses();
-    final recent = controller.transactions.take(5).toList();
-
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card(
-          color: Theme.of(context).colorScheme.primaryContainer,
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (controller.isSpendingOnlyMode) ...[
-                  const Text('Spending-only mode'),
-                  const SizedBox(height: 6),
-                  if (expensesByCurrency.isEmpty)
-                    Text(
-                      '${Money.format(0, currency: controller.primaryCurrency)} spent',
-                      key: const Key('home_headline_amount'),
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                    )
-                  else
-                    ...expensesByCurrency.entries.map(
-                      (e) => Text(
-                        '${Money.format(e.value, currency: e.key)} spent',
-                        style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                      ),
-                    ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: onAddAccount,
-                    icon: const Icon(Icons.account_balance_wallet_outlined),
-                    label: const Text('Add opening balances'),
-                  ),
-                ] else ...[
-                  ...trackedByCurrency.entries.map(
-                    (e) => Text(
-                      '${Money.format(e.value, currency: e.key)} tracked',
-                      key: e.key == controller.primaryCurrency
-                          ? const Key('home_headline_amount')
-                          : null,
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                    ),
-                  ),
-                  if (upcomingBills > 0 && projectedAfterBills != null) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      'After ${Money.format(upcomingBills, currency: controller.primaryCurrency)} upcoming bills: '
-                      '${Money.format(projectedAfterBills, currency: controller.primaryCurrency)} projected',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: controller.accounts
-                        .map(
-                          (a) => Chip(
-                            label: Text(
-                              '${a.name}: ${Money.format(controller.accountBalances[a.id] ?? 0, currency: a.currency)}',
-                            ),
-                          ),
-                        )
-                        .toList(),
-                  ),
-                ],
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        key: const Key('home_log_tx_btn'),
-                        onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(
-                              builder: (_) =>
-                                  LogTransactionScreen(controller: controller),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.add_circle_outline),
-                        label: const Text('Log a transaction'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        key: const Key('home_check_purchase_btn'),
-                        onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(
-                              builder: (_) =>
-                                  CheckPurchaseScreen(controller: controller),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.pause_circle_outline),
-                        label: const Text('Check a purchase'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (controller.pendingDrafts.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          PendingDraftsSection(controller: controller),
-        ],
-        if (limits.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Text(
-            'Category Limits',
-            style: Theme.of(context)
-                .textTheme
-                .titleMedium
-                ?.copyWith(fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          ...limits.map(
-            (s) => Card(
-              child: ListTile(
-                title: Text('${s.limit.category} (${s.limit.period.name})'),
-                subtitle: Text(
-                  '${Money.format(s.spentMinor, currency: s.limit.currency)} spent of ${Money.format(s.limit.limitMinor, currency: s.limit.currency)}',
-                ),
-                trailing: Text(
-                  s.remainingMinor >= 0
-                      ? '${Money.format(s.remainingMinor, currency: s.limit.currency)} left'
-                      : '${Money.format(s.remainingMinor.abs(), currency: s.limit.currency)} over',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: s.remainingMinor < 0
-                        ? Colors.red.shade700
-                        : Colors.teal.shade800,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 16),
-        Text(
-          'Recent confirmed spending',
-          style: Theme.of(context)
-              .textTheme
-              .titleMedium
-              ?.copyWith(fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 8),
-        if (recent.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                'No confirmed transactions yet. Your history updates only after you confirm a payment.',
-              ),
-            ),
-          )
-        else
-          ...recent.map(
-            (tx) => Card(
-              child: ListTile(
-                title: Text(tx.merchant),
-                subtitle: Text(tx.category),
-                trailing: Text(
-                  Money.format(tx.amountMinor.abs(), currency: tx.currency),
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
+  void _selectTab(int index) {
+    if (index == _tabIndex) return;
+    if (Theme.of(context).platform == TargetPlatform.iOS) {
+      HapticFeedback.selectionClick();
+    }
+    setState(() => _tabIndex = index);
   }
 }

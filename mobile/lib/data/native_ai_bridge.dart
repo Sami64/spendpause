@@ -6,22 +6,32 @@ import 'package:flutter/services.dart';
 import '../domain/models.dart';
 import '../domain/sanitizer.dart';
 
+enum LocalModelStatus { ready, downloadable, downloading, unavailable, systemManaged, unknown }
+
 class NativeAiDiagnostics {
   const NativeAiDiagnostics({
     required this.platform,
     required this.localModelAvailable,
     required this.localModelDescription,
     required this.appCheckReady,
+    this.modelStatus,
+    this.downloadProgress,
   });
 
   final String platform;
   final bool localModelAvailable;
   final String localModelDescription;
   final bool appCheckReady;
+  final LocalModelStatus? modelStatus;
+  final double? downloadProgress;
+
+  LocalModelStatus get status => modelStatus ??
+      (localModelAvailable ? LocalModelStatus.ready : LocalModelStatus.unavailable);
 }
 
 abstract class SpendPauseAiGateway {
   Future<NativeAiDiagnostics> getDiagnostics();
+  Future<void> downloadLocalModel();
 
   /// Local-only interpretation for private receipts, SMS, MoMo, or email text.
   /// NEVER sends private receipt text or images to the cloud.
@@ -75,7 +85,9 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
   @override
   Future<NativeAiDiagnostics> getDiagnostics() async {
     try {
-      final res = await _channel.invokeMapMethod<String, dynamic>('getDiagnostics');
+      final res = await _channel
+          .invokeMapMethod<String, dynamic>('getDiagnostics')
+          .timeout(const Duration(seconds: 8));
       if (res != null) {
         return NativeAiDiagnostics(
           platform: (res['platform'] as String?) ?? 'native',
@@ -83,6 +95,17 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
           localModelDescription:
               (res['localModelDescription'] as String?) ?? 'Unavailable',
           appCheckReady: (res['appCheckReady'] as bool?) ?? false,
+          modelStatus: switch (res['localModelStatus']) {
+            'ready' => LocalModelStatus.ready,
+            'downloadable' => LocalModelStatus.downloadable,
+            'downloading' => LocalModelStatus.downloading,
+            'unavailable' => LocalModelStatus.unavailable,
+            'unknown' => LocalModelStatus.unknown,
+            _ when res['platform'] == 'ios' && res['localModelAvailable'] != true =>
+              LocalModelStatus.systemManaged,
+            _ => null,
+          },
+          downloadProgress: (res['downloadProgress'] as num?)?.toDouble(),
         );
       }
     } catch (_) {
@@ -90,11 +113,17 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
     }
     return const NativeAiDiagnostics(
       platform: 'flutter-host',
+      modelStatus: LocalModelStatus.unknown,
       localModelAvailable: false,
-      localModelDescription: 'Native on-device adapter not active on this host',
+      localModelDescription: 'This device can’t run the local model.',
       appCheckReady: false,
     );
   }
+
+  @override
+  Future<void> downloadLocalModel() =>
+      _channel.invokeMethod<void>('downloadLocalModel');
+
 
   @override
   Future<ReceiptDraft> interpretPrivateReceipt({
@@ -405,7 +434,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
             needsManualTotal: parsedAmount == null,
           );
         }
-      } catch (e) {
+      } catch (_) {
         return PurchaseCheckResult(
           productTitle: sanitized.productTitle,
           merchantName: sanitized.merchantName,
@@ -414,7 +443,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
           suggestedCategory: _guessCategory('${sanitized.productTitle} ${sanitized.visibleSummaryText}'),
           inferenceSource: InferenceSource.manual,
           needsManualTotal: sanitized.totalMinor == null,
-          errorMessage: 'Cloud fallback unavailable: $e',
+          errorMessage: 'Couldn’t check with cloud AI.',
         );
       }
     }
@@ -434,8 +463,8 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
       inferenceSource: InferenceSource.manual,
       needsManualTotal: finalAmount == null,
       errorMessage: effectiveAllowCloud
-          ? 'Local model unavailable; switched to manual entry.'
-          : 'Local model unavailable and cloud fallback is disabled.',
+          ? 'AI couldn’t read the checkout. Check the total.'
+          : 'On-device AI is unavailable. Check the total.',
     );
   }
 
@@ -492,7 +521,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
         );
         final response = await model.generateContent([
           Content.text(
-            'Find 2-3 realistic cheaper alternatives for "$safeTitle" compared to $currency $major. Keep concise.',
+            'Find 2-3 realistic cheaper alternatives for "$safeTitle" compared to $currency $major. Use one short line per option. Include the price when available. Skip the introduction and recap.',
           ),
         ]);
         final gm = response.candidates.isNotEmpty
@@ -510,17 +539,17 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
         }
         return OnlineAlternativesResult(
           query: query,
-          summaryText: response.text ?? 'No alternatives returned.',
+          summaryText: response.text ?? 'No lower prices found.',
           sources: sources,
           searchSuggestionsHtml: gm?.searchEntryPoint?.renderedContent,
           modelName: cloudModelName,
         );
-      } catch (e) {
+      } catch (_) {
         return OnlineAlternativesResult(
           query: query,
           summaryText: '',
           sources: const [],
-          errorMessage: 'Online search is unavailable right now. Tap Retry to try again. ($e)',
+          errorMessage: 'Couldn’t search for prices. Try again.',
         );
       }
     }
@@ -529,7 +558,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
       query: query,
       summaryText: '',
       sources: const [],
-      errorMessage: 'Online search is unavailable offline. Tap Retry when connected.',
+      errorMessage: 'Online search is unavailable right now.',
     );
   }
 

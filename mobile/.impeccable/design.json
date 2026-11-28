@@ -1,0 +1,390 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-28T00:07:40Z",
+  "title": "Design System: SpendPause mobile",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "SpendPause green",
+        "tonalRamp": [
+          "oklch(15% 0.024 156.2)",
+          "oklch(25% 0.053 156.2)",
+          "oklch(37% 0.089 156.2)",
+          "oklch(49% 0.119 156.2)",
+          "oklch(61% 0.119 156.2)",
+          "oklch(73% 0.086 156.2)",
+          "oklch(85% 0.053 156.2)",
+          "oklch(95% 0.021 156.2)"
+        ]
+      },
+      "on-primary": {
+        "role": "primary",
+        "displayName": "On primary",
+        "tonalRamp": [
+          "oklch(15% 0.000 0.0)",
+          "oklch(25% 0.000 0.0)",
+          "oklch(37% 0.000 0.0)",
+          "oklch(49% 0.000 0.0)",
+          "oklch(61% 0.000 0.0)",
+          "oklch(73% 0.000 0.0)",
+          "oklch(85% 0.000 0.0)",
+          "oklch(95% 0.000 0.0)"
+        ]
+      },
+      "primary-container": {
+        "role": "primary",
+        "displayName": "Soft green",
+        "tonalRamp": [
+          "oklch(15% 0.003 156.9)",
+          "oklch(25% 0.007 156.9)",
+          "oklch(37% 0.012 156.9)",
+          "oklch(49% 0.017 156.9)",
+          "oklch(61% 0.017 156.9)",
+          "oklch(73% 0.012 156.9)",
+          "oklch(85% 0.007 156.9)",
+          "oklch(95% 0.003 156.9)"
+        ]
+      },
+      "balance": {
+        "role": "primary",
+        "displayName": "Forest",
+        "tonalRamp": [
+          "oklch(15% 0.014 165.8)",
+          "oklch(25% 0.031 165.8)",
+          "oklch(37% 0.052 165.8)",
+          "oklch(49% 0.069 165.8)",
+          "oklch(61% 0.069 165.8)",
+          "oklch(73% 0.050 165.8)",
+          "oklch(85% 0.031 165.8)",
+          "oklch(95% 0.012 165.8)"
+        ]
+      },
+      "balance-caption": {
+        "role": "primary",
+        "displayName": "Mint",
+        "tonalRamp": [
+          "oklch(15% 0.006 163.2)",
+          "oklch(25% 0.013 163.2)",
+          "oklch(37% 0.022 163.2)",
+          "oklch(49% 0.029 163.2)",
+          "oklch(61% 0.029 163.2)",
+          "oklch(73% 0.021 163.2)",
+          "oklch(85% 0.013 163.2)",
+          "oklch(95% 0.005 163.2)"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "tonalRamp": [
+          "oklch(15% 0.001 97.4)",
+          "oklch(25% 0.003 97.4)",
+          "oklch(37% 0.005 97.4)",
+          "oklch(49% 0.007 97.4)",
+          "oklch(61% 0.007 97.4)",
+          "oklch(73% 0.005 97.4)",
+          "oklch(85% 0.003 97.4)",
+          "oklch(95% 0.001 97.4)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "tonalRamp": [
+          "oklch(15% 0.001 84.6)",
+          "oklch(25% 0.001 84.6)",
+          "oklch(37% 0.002 84.6)",
+          "oklch(49% 0.003 84.6)",
+          "oklch(61% 0.003 84.6)",
+          "oklch(73% 0.002 84.6)",
+          "oklch(85% 0.001 84.6)",
+          "oklch(95% 0.001 84.6)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Blue-black ink",
+        "tonalRamp": [
+          "oklch(15% 0.006 216.7)",
+          "oklch(25% 0.014 216.7)",
+          "oklch(37% 0.024 216.7)",
+          "oklch(49% 0.032 216.7)",
+          "oklch(61% 0.032 216.7)",
+          "oklch(73% 0.023 216.7)",
+          "oklch(85% 0.014 216.7)",
+          "oklch(95% 0.006 216.7)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted",
+        "tonalRamp": [
+          "oklch(15% 0.005 171.9)",
+          "oklch(25% 0.010 171.9)",
+          "oklch(37% 0.017 171.9)",
+          "oklch(49% 0.023 171.9)",
+          "oklch(61% 0.023 171.9)",
+          "oklch(73% 0.016 171.9)",
+          "oklch(85% 0.010 171.9)",
+          "oklch(95% 0.004 171.9)"
+        ]
+      },
+      "divider": {
+        "role": "neutral",
+        "displayName": "Divider",
+        "tonalRamp": [
+          "oklch(15% 0.002 145.5)",
+          "oklch(25% 0.005 145.5)",
+          "oklch(37% 0.009 145.5)",
+          "oklch(49% 0.012 145.5)",
+          "oklch(61% 0.012 145.5)",
+          "oklch(73% 0.009 145.5)",
+          "oklch(85% 0.005 145.5)",
+          "oklch(95% 0.002 145.5)"
+        ]
+      },
+      "dark-primary": {
+        "role": "primary",
+        "displayName": "Seafoam",
+        "tonalRamp": [
+          "oklch(15% 0.023 158.8)",
+          "oklch(25% 0.052 158.8)",
+          "oklch(37% 0.086 158.8)",
+          "oklch(49% 0.115 158.8)",
+          "oklch(61% 0.115 158.8)",
+          "oklch(73% 0.083 158.8)",
+          "oklch(85% 0.052 158.8)",
+          "oklch(95% 0.021 158.8)"
+        ]
+      },
+      "dark-on-primary": {
+        "role": "primary",
+        "displayName": "Dark on primary",
+        "tonalRamp": [
+          "oklch(15% 0.009 159.6)",
+          "oklch(25% 0.021 159.6)",
+          "oklch(37% 0.035 159.6)",
+          "oklch(49% 0.047 159.6)",
+          "oklch(61% 0.047 159.6)",
+          "oklch(73% 0.034 159.6)",
+          "oklch(85% 0.021 159.6)",
+          "oklch(95% 0.009 159.6)"
+        ]
+      },
+      "dark-primary-container": {
+        "role": "primary",
+        "displayName": "Dark primary container",
+        "tonalRamp": [
+          "oklch(15% 0.009 159.5)",
+          "oklch(25% 0.020 159.5)",
+          "oklch(37% 0.033 159.5)",
+          "oklch(49% 0.043 159.5)",
+          "oklch(61% 0.043 159.5)",
+          "oklch(73% 0.031 159.5)",
+          "oklch(85% 0.020 159.5)",
+          "oklch(95% 0.008 159.5)"
+        ]
+      },
+      "night": {
+        "role": "neutral",
+        "displayName": "Night",
+        "tonalRamp": [
+          "oklch(15% 0.002 173.0)",
+          "oklch(25% 0.004 173.0)",
+          "oklch(37% 0.007 173.0)",
+          "oklch(49% 0.010 173.0)",
+          "oklch(61% 0.010 173.0)",
+          "oklch(73% 0.007 173.0)",
+          "oklch(85% 0.004 173.0)",
+          "oklch(95% 0.002 173.0)"
+        ]
+      },
+      "dark-surface": {
+        "role": "neutral",
+        "displayName": "Dark surface",
+        "tonalRamp": [
+          "oklch(15% 0.003 166.3)",
+          "oklch(25% 0.007 166.3)",
+          "oklch(37% 0.011 166.3)",
+          "oklch(49% 0.015 166.3)",
+          "oklch(61% 0.015 166.3)",
+          "oklch(73% 0.011 166.3)",
+          "oklch(85% 0.007 166.3)",
+          "oklch(95% 0.003 166.3)"
+        ]
+      },
+      "dark-ink": {
+        "role": "neutral",
+        "displayName": "Dark ink",
+        "tonalRamp": [
+          "oklch(15% 0.002 139.4)",
+          "oklch(25% 0.004 139.4)",
+          "oklch(37% 0.006 139.4)",
+          "oklch(49% 0.008 139.4)",
+          "oklch(61% 0.008 139.4)",
+          "oklch(73% 0.006 139.4)",
+          "oklch(85% 0.004 139.4)",
+          "oklch(95% 0.001 139.4)"
+        ]
+      },
+      "dark-muted": {
+        "role": "neutral",
+        "displayName": "Dark muted",
+        "tonalRamp": [
+          "oklch(15% 0.004 157.8)",
+          "oklch(25% 0.009 157.8)",
+          "oklch(37% 0.015 157.8)",
+          "oklch(49% 0.020 157.8)",
+          "oklch(61% 0.020 157.8)",
+          "oklch(73% 0.014 157.8)",
+          "oklch(85% 0.009 157.8)",
+          "oklch(95% 0.004 157.8)"
+        ]
+      },
+      "dark-divider": {
+        "role": "neutral",
+        "displayName": "Dark divider",
+        "tonalRamp": [
+          "oklch(15% 0.005 163.3)",
+          "oklch(25% 0.011 163.3)",
+          "oklch(37% 0.018 163.3)",
+          "oklch(49% 0.025 163.3)",
+          "oklch(61% 0.025 163.3)",
+          "oklch(73% 0.018 163.3)",
+          "oklch(85% 0.011 163.3)",
+          "oklch(95% 0.004 163.3)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Balance figure",
+        "purpose": "The tracked balance or monthly spending figure."
+      },
+      "headline": {
+        "displayName": "Screen title",
+        "purpose": "Top-level section titles."
+      }
+    },
+    "motion": [
+      {
+        "name": "tab-and-balance-fade",
+        "value": "220ms enter / 120ms reverse, easeOutCubic",
+        "purpose": "Switch tabs and update the balance figure."
+      },
+      {
+        "name": "setup-step",
+        "value": "220ms enter / 120ms reverse, vertical offset 2.5%",
+        "purpose": "Fade and slide setup steps."
+      },
+      {
+        "name": "purchase-result",
+        "value": "240ms easeOutCubic, 8 logical pixel rise",
+        "purpose": "Reveal a purchase result."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0ms",
+        "purpose": "Remove custom transitions when the platform requests reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "overview-actions",
+        "value": "326 logical pixels of content width"
+      },
+      {
+        "name": "navigation-rail",
+        "value": "760 logical pixels of window width"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Touch target with a rounded surface and a clear action label.",
+      "html": "<button class=\"ds-action\" type=\"button\">Check purchase</button>",
+      "css": ".ds-action {border: 0; border-radius: 14px; background: #087746; color: #FFFFFF; min-height: 48px; padding: 12px 15px; font: 600 14px system-ui; cursor: pointer;} .ds-action:hover {filter: brightness(.96)} .ds-action:focus-visible {outline: 2px solid #087746; outline-offset: 2px} .ds-action:active {filter: brightness(.91)}"
+    },
+    {
+      "name": "Tonal action",
+      "kind": "button",
+      "refersTo": "button-tonal",
+      "description": "Touch target with a rounded surface and a clear action label.",
+      "html": "<button class=\"ds-action\" type=\"button\">Log transaction</button>",
+      "css": ".ds-action {border: 0; border-radius: 14px; background: #E4F0E8; color: #087746; min-height: 48px; padding: 12px 15px; font: 600 14px system-ui; cursor: pointer;} .ds-action:hover {filter: brightness(.96)} .ds-action:focus-visible {outline: 2px solid #087746; outline-offset: 2px} .ds-action:active {filter: brightness(.91)}"
+    },
+    {
+      "name": "Outlined action",
+      "kind": "button",
+      "refersTo": "button-outlined",
+      "description": "Touch target with a rounded surface and a clear action label.",
+      "html": "<button class=\"ds-action\" type=\"button\">Cancel</button>",
+      "css": ".ds-action {border: 1px solid #7E8D84; border-radius: 14px; background: transparent; color: #087746; min-height: 48px; padding: 12px 14px; font: 600 14px system-ui; cursor: pointer;} .ds-action:hover {filter: brightness(.96)} .ds-action:focus-visible {outline: 2px solid #087746; outline-offset: 2px} .ds-action:active {filter: brightness(.91)}"
+    },
+    {
+      "name": "Text field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "A solid field with a divider at rest and a green focus border.",
+      "html": "<label class=\"ds-field-label\">Merchant name<input class=\"ds-field\" type=\"text\" placeholder=\"Enter a name\"></label>",
+      "css": ".ds-field-label {display:grid;gap:6px;color:#50615B;font:14px system-ui} .ds-field {border:1px solid #DDE4DD;border-radius:14px;background:#FFFEFC;color:#0A2228;padding:15px 16px;font:16px system-ui} .ds-field:hover {border-color:#7E8D84} .ds-field:focus-visible {outline:2px solid #087746;outline-offset:-2px}"
+    },
+    {
+      "name": "Status chip",
+      "kind": "chip",
+      "description": "Read-only metadata. Actual chip geometry and colors inherit the Flutter Material defaults.",
+      "html": "<span class=\"ds-chip\">Online search</span>",
+      "css": ".ds-chip {display:inline-flex;align-items:center;background:#FFFEFC;color:#50615B;border:1px solid #DDE4DD;border-radius:8px;padding:6px 10px;font:500 14px system-ui}"
+    },
+    {
+      "name": "Grouped rows",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "A flat section surface with an inset divider.",
+      "html": "<section class=\"ds-group\" aria-label=\"Recent activity\"><div class=\"ds-entry\">Groceries</div><div class=\"ds-entry\">Transport</div></section>",
+      "css": ".ds-group {border-radius:16px;background:#FFFEFC;color:#0A2228;padding:0 14px;font:600 16px system-ui} .ds-entry {padding:11px 0} .ds-entry+.ds-entry {border-top:1px solid #DDE4DD}"
+    },
+    {
+      "name": "Balance card",
+      "kind": "card",
+      "refersTo": "balance-card",
+      "description": "Forest surface with an aligned figure, mint supporting text, and clipped rings.",
+      "html": "<section class=\"ds-balance\"><div class=\"ds-balance-label\">Tracked balance</div><div class=\"ds-balance-figure\">GH₵700</div><div class=\"ds-balance-detail\">Spent this month <strong>GH₵0</strong></div></section>",
+      "css": ".ds-balance {position:relative;overflow:hidden;border-radius:24px;background:#0C4935;color:white;padding:20px 22px;font:16px system-ui}.ds-balance::before {content:\"\";position:absolute;right:-48px;top:-72px;width:192px;height:192px;border-radius:50%;background:repeating-radial-gradient(circle at center, transparent 0 13px,#306950 14px 15px);pointer-events:none}.ds-balance-label,.ds-balance-detail{position:relative;color:#DDF4E8}.ds-balance-figure{position:relative;font:700 44px/1.12 system-ui;font-variant-numeric:tabular-nums;letter-spacing:-1.5px;margin:4px 0 18px}.ds-balance-detail{border-top:1px solid #427461;padding-top:13px}.ds-balance-detail strong{display:block;color:white}"
+    },
+    {
+      "name": "Compact navigation",
+      "kind": "nav",
+      "refersTo": "navigation",
+      "description": "Labeled destinations with a green selected state.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Example destinations\"><button type=\"button\" class=\"ds-destination\" aria-current=\"page\">Home</button><button type=\"button\" class=\"ds-destination\">Activity</button><button type=\"button\" class=\"ds-destination\">Budget</button><button type=\"button\" class=\"ds-destination\">Paused</button><button type=\"button\" class=\"ds-destination\">Review</button></nav>",
+      "css": ".ds-nav {display:flex;justify-content:space-around;align-items:center;gap:4px;min-height:65px;border-top:1px solid #DDE4DD;background:#FFFEFC}.ds-destination {border:0;background:transparent;color:#50615B;font:500 12px system-ui;min-height:48px;cursor:pointer}.ds-destination[aria-current] {color:#087746;font-weight:700}.ds-destination:hover {color:#087746}.ds-destination:focus-visible {outline:2px solid #087746;border-radius:10px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "A quiet ledger",
+    "overview": "The Flutter widget-runner previews evidence layout, including dark appearance and larger text. The icon and launch screen are configured for Android and iOS. Device captures are outside the available evidence.",
+    "keyCharacteristics": [
+      "One clear balance surface with the pause mark echoed in clipped curves.",
+      "Tonal groups and dividers separate financial data from actions.",
+      "Brief transitions preserve meaning with system reduced motion enabled."
+    ],
+    "rules": [
+      {
+        "name": "The Status Color Rule",
+        "body": "Use semantic theme roles for feedback and urgency so the message stays readable in both appearances.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do pair the original mark with ink and green in a light or dark treatment that preserves its silhouette.",
+      "Do group related rows and use labeled, platform-appropriate navigation.",
+      "Do keep the meaning of state changes intact with reduced motion."
+    ],
+    "donts": []
+  }
+}

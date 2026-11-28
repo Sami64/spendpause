@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../data/spendpause_controller.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
+import 'check_purchase_screen.dart';
+import 'spend_style.dart';
 
 class PausedItemsScreen extends StatefulWidget {
   const PausedItemsScreen({super.key, required this.controller});
@@ -20,7 +22,7 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
   Future<void> _pullFromChrome() async {
     setState(() => _syncing = true);
     await widget.controller.pullSyncedPausedItemsFromChrome();
-    setState(() => _syncing = false);
+    if (mounted) setState(() => _syncing = false);
   }
 
   Future<void> _searchForItem(PausedPurchase item) async {
@@ -29,7 +31,7 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
       currency: item.currency,
       currentAmountMinor: item.amountMinor,
     );
-    setState(() => _activeSearch = res);
+    if (mounted) setState(() => _activeSearch = res);
   }
 
   Future<void> _showGoalDialog(PausedPurchase item) async {
@@ -37,13 +39,11 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Set aside toward "${item.title}"'),
+        title: Text('Save toward ${item.title}'),
         content: TextField(
           controller: ctrl,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            labelText: 'Actual amount set aside (${item.currency})',
-          ),
+          decoration: InputDecoration(labelText: 'Amount (${item.currency})'),
         ),
         actions: [
           TextButton(
@@ -52,7 +52,10 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
           ),
           FilledButton(
             onPressed: () async {
-              final parsed = Money.parse(ctrl.text, fallbackCurrency: item.currency);
+              final parsed = Money.parse(
+                ctrl.text,
+                fallbackCurrency: item.currency,
+              );
               if (parsed == null || parsed.amountMinor <= 0) return;
               await widget.controller.addGoalContribution(
                 item: item,
@@ -60,7 +63,7 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
               );
               if (ctx.mounted) Navigator.pop(ctx);
             },
-            child: const Text('Record set-aside'),
+            child: const Text('Save amount'),
           ),
         ],
       ),
@@ -70,61 +73,82 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
   @override
   Widget build(BuildContext context) {
     final items = widget.controller.pausedItems;
+    final theme = Theme.of(context);
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: spendPagePadding,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'Paused Purchases',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            OutlinedButton.icon(
+        const SpendPageTitle('Paused purchases'),
+        if (widget.controller.sync.isSignedIn)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
               onPressed: _syncing ? null : _pullFromChrome,
               icon: const Icon(Icons.sync),
-              label: Text(_syncing ? 'Syncing…' : 'Sync Chrome items'),
+              label: Text(_syncing ? 'Syncing…' : 'Sync with Chrome'),
             ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        const Text(
-          'Deferred items stay visible here and never reduce your tracked balance until you confirm a purchase.',
-        ),
-        const SizedBox(height: 12),
+          ),
         if (_activeSearch != null)
           Card(
-            color: Colors.blue.shade50,
+            color: Theme.of(context).colorScheme.primaryContainer,
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: const [
-                      Text('Alternatives', style: TextStyle(fontWeight: FontWeight.bold)),
+                      Text(
+                        'Lower prices',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
                       Chip(label: Text('Online search')),
                     ],
                   ),
                   Text(
                     _activeSearch!.errorMessage ?? _activeSearch!.summaryText,
                   ),
-                  ..._activeSearch!.sources.map((s) => Text('${s.title} — ${s.uri}')),
+                  ..._activeSearch!.sources.map(
+                    (s) => SelectableText('${s.title}\n${s.uri}'),
+                  ),
                 ],
               ),
             ),
           ),
         if (items.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Text(
-                'No paused purchases yet. Tap "Wait 24 hours" from Check a purchase or the Chrome checkout card.',
-              ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 12),
+            child: Column(
+              children: [
+                CircleAvatar(
+                  radius: 29,
+                  backgroundColor: theme.colorScheme.primaryContainer,
+                  foregroundColor: theme.colorScheme.onPrimaryContainer,
+                  child: const Icon(Icons.pause_rounded, size: 30),
+                ),
+                const SizedBox(height: 14),
+                Text('Nothing on hold', style: theme.textTheme.titleLarge),
+                const SizedBox(height: 6),
+                Text(
+                  'Tap “Wait 24 hours” to put a purchase here.',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton.tonal(
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          CheckPurchaseScreen(controller: widget.controller),
+                    ),
+                  ),
+                  child: const Text('Check a purchase'),
+                ),
+              ],
             ),
           )
         else
@@ -147,23 +171,32 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
                             ),
                           ),
                         ),
-                        Chip(label: Text(item.status.name)),
+                        Chip(
+                          label: Text(switch (item.status) {
+                            PausedItemStatus.waiting => 'Waiting',
+                            PausedItemStatus.bought => 'Bought',
+                            PausedItemStatus.dismissed => 'Dismissed',
+                          }),
+                        ),
                       ],
                     ),
                     Text(
                       '${Money.format(item.amountMinor, currency: item.currency)} · ${item.merchant} · ${item.category}',
                     ),
                     Text(
-                      'From ${item.sourceClient} · ${item.inferenceSource.purchaseCheckBadgeLabel}',
-                      style: const TextStyle(fontSize: 12, color: Colors.black54),
+                      '${item.sourceClient == 'chrome' ? 'From Chrome' : 'From the app'} · ${item.inferenceSource.purchaseCheckBadgeLabel}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                     if (item.goalSetAsideMinor > 0)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
-                          'Set aside so far: ${Money.format(item.goalSetAsideMinor, currency: item.currency)}',
+                          '${Money.format(item.goalSetAsideMinor, currency: item.currency)} set aside',
                           style: TextStyle(
-                            color: Colors.teal.shade800,
+                            color: Theme.of(context).colorScheme.primary,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -175,17 +208,19 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
                       children: [
                         if (item.status == PausedItemStatus.waiting) ...[
                           FilledButton.tonal(
-                            onPressed: () => widget.controller.updatePausedItemStatus(
-                              item: item,
-                              status: PausedItemStatus.bought,
-                            ),
-                            child: const Text('Confirm bought'),
+                            onPressed: () =>
+                                widget.controller.updatePausedItemStatus(
+                                  item: item,
+                                  status: PausedItemStatus.bought,
+                                ),
+                            child: const Text('Mark as bought'),
                           ),
                           OutlinedButton(
-                            onPressed: () => widget.controller.updatePausedItemStatus(
-                              item: item,
-                              status: PausedItemStatus.dismissed,
-                            ),
+                            onPressed: () =>
+                                widget.controller.updatePausedItemStatus(
+                                  item: item,
+                                  status: PausedItemStatus.dismissed,
+                                ),
                             child: const Text('Dismiss'),
                           ),
                           OutlinedButton(
@@ -196,7 +231,7 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
                         TextButton.icon(
                           onPressed: () => _searchForItem(item),
                           icon: const Icon(Icons.search, size: 16),
-                          label: const Text('Find a cheaper option'),
+                          label: const Text('Look for a lower price'),
                         ),
                       ],
                     ),

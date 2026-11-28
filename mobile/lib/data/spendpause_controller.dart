@@ -21,6 +21,7 @@ class SpendPauseController extends ChangeNotifier {
   final SpendPauseSyncGateway sync;
   final SpendPauseNotificationGateway notifications;
 
+  SpendAppearance appearance = SpendAppearance.system;
   bool onboardingComplete = false;
   bool sharingEnabled = false;
   bool cloudFallbackOptIn = true;
@@ -41,6 +42,11 @@ class SpendPauseController extends ChangeNotifier {
   List<PausedPurchase> pausedItems = const [];
 
   Future<void> load() async {
+    appearance = switch (await db.getSetting('appearance')) {
+      'light' => SpendAppearance.light,
+      'dark' => SpendAppearance.dark,
+      _ => SpendAppearance.system,
+    };
     onboardingComplete = (await db.getSetting('onboarding_complete')) == 'true';
     sharingEnabled = (await db.getSetting('sharing_enabled')) == 'true';
     cloudFallbackOptIn = (await db.getSetting('cloud_fallback_opt_in')) != 'false';
@@ -448,6 +454,19 @@ class SpendPauseController extends ChangeNotifier {
   Future<void> setCloudFallbackOptIn(bool value) async {
     cloudFallbackOptIn = value;
     await db.setSetting('cloud_fallback_opt_in', value.toString());
+    notifyListeners();
+  }
+
+  Future<void> setAppearance(SpendAppearance value) async {
+    if (appearance == value) return;
+    await db.setSetting('appearance', value.name);
+    appearance = value;
+    notifyListeners();
+  }
+
+  Future<void> setPaydayDay(int? day) async {
+    await db.setSetting('payday_day', day?.toString() ?? '');
+    paydayDayOfMonth = day;
     notifyListeners();
   }
 

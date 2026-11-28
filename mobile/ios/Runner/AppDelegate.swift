@@ -315,7 +315,7 @@ final class SpendPauseAiAdapter {
     )
     let major = String(format: "%.2f", Double(currentAmountMinor) / 100.0)
     let response = try await model.generateContent(
-      "Find 2 to 3 realistic cheaper alternatives for \"\(productTitle)\" compared to \(currency) \(major). Be concise."
+      "Find 2 to 3 realistic cheaper alternatives for \"\(productTitle)\" compared to \(currency) \(major). Use one short line per option. Include the price when available. Skip the introduction and recap."
     )
     let gm = response.candidates.first?.groundingMetadata
     var sources: [[String: String]] = []

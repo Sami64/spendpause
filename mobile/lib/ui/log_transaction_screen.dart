@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import '../data/spendpause_controller.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
+import 'spend_style.dart';
 
 class LogTransactionScreen extends StatefulWidget {
   const LogTransactionScreen({
@@ -60,9 +61,11 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
     }
     if (widget.initialDraft != null) {
       _applyDraftToForm(widget.initialDraft!);
-    } else if (widget.initialSharedText != null || widget.initialImagePath != null) {
+    } else if (widget.initialSharedText != null ||
+        widget.initialImagePath != null) {
       _pasteCtrl.text = widget.initialSharedText ?? '';
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
         _interpretDraft(
           sourceChannel: 'share',
           rawText: widget.initialSharedText,
@@ -98,8 +101,9 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
       _pasteCtrl.text = draft.rawSnippet!;
     }
     _merchantCtrl.text = draft.merchant;
-    _amountCtrl.text =
-        draft.amountMinor > 0 ? (draft.amountMinor / 100).toStringAsFixed(2) : '';
+    _amountCtrl.text = draft.amountMinor > 0
+        ? (draft.amountMinor / 100).toStringAsFixed(2)
+        : '';
     _currency = draft.currency;
     _category = _categories.contains(draft.suggestedCategory)
         ? draft.suggestedCategory
@@ -108,7 +112,8 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
         widget.controller.accounts.any((a) => a.id == draft.accountId)) {
       _selectedAccountId = draft.accountId;
     }
-    _statusMessage = draft.errorMessage ??
+    _statusMessage =
+        draft.errorMessage ??
         (draft.itemSummary.isNotEmpty ? draft.itemSummary : null);
     _statusIsError = draft.errorMessage != null;
   }
@@ -121,16 +126,76 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
     super.dispose();
   }
 
+  Future<void> _showReceiptOptions() async {
+    final option = await showSpendOptions<_ReceiptOption>(
+      context,
+      title: 'Use a receipt',
+      options: const [
+        (
+          value: _ReceiptOption.camera,
+          label: 'Scan receipt',
+          icon: Icons.camera_alt_outlined,
+        ),
+        (
+          value: _ReceiptOption.gallery,
+          label: 'Pick a screenshot',
+          icon: Icons.photo_library_outlined,
+        ),
+        (
+          value: _ReceiptOption.text,
+          label: 'Paste receipt text',
+          icon: Icons.content_paste_outlined,
+        ),
+      ],
+    );
+    if (!mounted || option == null) return;
+
+    switch (option) {
+      case _ReceiptOption.camera:
+        await _pickReceiptImage(ImageSource.camera);
+      case _ReceiptOption.gallery:
+        await _pickReceiptImage(ImageSource.gallery);
+      case _ReceiptOption.text:
+        final read = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Paste receipt text'),
+            scrollable: true,
+            content: TextField(
+              key: const Key('receipt_paste_field'),
+              controller: _pasteCtrl,
+              minLines: 3,
+              maxLines: 5,
+              decoration: const InputDecoration(
+                labelText: 'SMS, MoMo, or email receipt',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Read receipt'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || read != true || _pasteCtrl.text.trim().isEmpty) return;
+        await _interpretDraft(sourceChannel: 'sms', rawText: _pasteCtrl.text);
+    }
+  }
+
   Future<void> _pickReceiptImage(ImageSource source) async {
     try {
       final picker = ImagePicker();
       final file = await picker.pickImage(source: source, imageQuality: 85);
       if (file == null) return;
       await _interpretDraft(sourceChannel: 'camera', imagePath: file.path);
-    } catch (e) {
+    } catch (_) {
       setState(() {
-        _statusMessage =
-            'Camera/gallery permission unavailable ($e). Enter the amount manually below.';
+        _statusMessage = 'Couldn’t open the photo. Enter the details below.';
         _statusIsError = true;
       });
     }
@@ -144,7 +209,8 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
     if ((imagePath == null || imagePath.isEmpty) &&
         (rawText == null || rawText.trim().isEmpty)) {
       setState(() {
-        _statusMessage = 'Paste receipt/alert text or import a screenshot first.';
+        _statusMessage =
+            'Paste receipt/alert text or import a screenshot first.';
         _statusIsError = true;
       });
       return;
@@ -168,11 +234,10 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
         _applyDraftToForm(draft, imagePath: imagePath);
         _processing = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
-        _statusMessage =
-            'Could not process this receipt ($e). You can enter the transaction manually below.';
+        _statusMessage = 'Couldn’t read this receipt. Enter the details below.';
         _statusIsError = true;
         _processing = false;
       });
@@ -183,13 +248,13 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
     final parsed = Money.parse(_amountCtrl.text, fallbackCurrency: _currency);
     if (parsed == null || parsed.amountMinor <= 0) {
       setState(() {
-        _statusMessage = 'Enter a valid amount before confirming.';
+        _statusMessage = 'Enter an amount greater than zero.';
         _statusIsError = true;
       });
       return;
     }
     final merchant = _merchantCtrl.text.trim().isEmpty
-        ? 'Manual transaction'
+        ? 'Untitled transaction'
         : _merchantCtrl.text.trim();
 
     if (_activeDraft != null) {
@@ -235,11 +300,8 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
       existingTx: _duplicateMatch!,
     );
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Receipt attached to existing payment without debiting again.'),
-        ),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Receipt added.')));
       Navigator.pop(context, true);
     }
   }
@@ -247,238 +309,177 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
   @override
   Widget build(BuildContext context) {
     final accounts = widget.controller.accounts;
-    final badgeLabel = _activeDraft != null
-        ? _activeDraft!.inferenceSource.receiptBadgeLabel
-        : 'Entered manually';
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Log a transaction')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      appBar: AppBar(),
+      body: SpendForm(
+        title: 'New transaction',
         children: [
-          const Text(
-            'Private receipts & SMS/MoMo alerts are interpreted locally only. Balances update only after you confirm.',
+          OutlinedButton.icon(
+            onPressed: _processing ? null : _showReceiptOptions,
+            icon: const Icon(Icons.receipt_long_outlined),
+            label: const Text('Use a receipt'),
           ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _processing
-                    ? null
-                    : () => _pickReceiptImage(ImageSource.camera),
-                icon: const Icon(Icons.photo_camera),
-                label: const Text('Scan receipt'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _processing
-                    ? null
-                    : () => _pickReceiptImage(ImageSource.gallery),
-                icon: const Icon(Icons.photo_library),
-                label: const Text('Import screenshot'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _processing
-                    ? null
-                    : () {
-                        const sample =
-                            'Debit Alert: GHS 80.00 spent at Makola Fresh Mart on 2026-11-21 via Bank Card. Ref: TXN-882104.';
-                        _pasteCtrl.text = sample;
-                        _interpretDraft(sourceChannel: 'sms', rawText: sample);
-                      },
-                icon: const Icon(Icons.receipt_long),
-                label: const Text('Load GH₵80 fixture'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _pasteCtrl,
-            maxLines: 3,
-            decoration: const InputDecoration(
-              labelText: 'Paste SMS, MoMo, or email receipt text',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton.tonal(
+          if (spendShowFixtures)
+            TextButton(
               onPressed: _processing
                   ? null
-                  : () => _interpretDraft(
-                        sourceChannel: 'sms',
-                        rawText: _pasteCtrl.text,
-                      ),
-              child: Text(_processing ? 'Processing locally…' : 'Create draft'),
+                  : () {
+                      const sample =
+                          'Debit Alert: GHS 80.00 spent at Makola Fresh Mart on 2026-11-21 via Bank Card. Ref: TXN-882104.';
+                      _pasteCtrl.text = sample;
+                      _interpretDraft(sourceChannel: 'sms', rawText: sample);
+                    },
+              child: const Text('Load GH₵80 fixture'),
             ),
-          ),
           if (_processing) ...[
             const SizedBox(height: 10),
             const LinearProgressIndicator(),
           ],
-          if (_statusMessage != null) ...[
-            const SizedBox(height: 10),
-            Card(
-              key: const Key('draft_status_banner'),
-              color: _statusIsError ? Colors.red.shade50 : Colors.teal.shade50,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      _statusIsError ? Icons.error_outline : Icons.info_outline,
-                      color: _statusIsError ? Colors.red.shade700 : Colors.teal.shade800,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _statusMessage!,
-                        style: TextStyle(
-                          color: _statusIsError ? Colors.red.shade800 : Colors.teal.shade900,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
           if (_duplicateMatch != null) ...[
             const SizedBox(height: 12),
             Card(
-              color: Colors.amber.shade50,
+              color: Theme.of(context).colorScheme.secondaryContainer,
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Possible duplicate payment found',
+                      'Already logged?',
                       style: TextStyle(fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Matches confirmed ${_duplicateMatch!.merchant} for '
+                      'Matches ${_duplicateMatch!.merchant} · '
                       '${Money.format(_duplicateMatch!.amountMinor, currency: _duplicateMatch!.currency)}.',
                     ),
                     const SizedBox(height: 8),
                     FilledButton.tonal(
                       key: const Key('attach_duplicate_btn'),
                       onPressed: _attachToExisting,
-                      child: const Text('Attach receipt without debiting again'),
+                      child: const Text('Add receipt to this entry'),
                     ),
                   ],
                 ),
               ),
             ),
           ],
-          const Divider(height: 28),
-          Text(
-            'Review & confirm draft',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-          ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 24),
           SegmentedButton<TransactionType>(
+            showSelectedIcon: false,
             segments: const [
-              ButtonSegment(value: TransactionType.expense, label: Text('Expense')),
-              ButtonSegment(value: TransactionType.income, label: Text('Income')),
-              ButtonSegment(value: TransactionType.refund, label: Text('Refund')),
+              ButtonSegment(
+                value: TransactionType.expense,
+                label: Text('Expense'),
+              ),
+              ButtonSegment(
+                value: TransactionType.income,
+                label: Text('Income'),
+              ),
+              ButtonSegment(
+                value: TransactionType.refund,
+                label: Text('Refund'),
+              ),
             ],
             selected: {_entryType},
             onSelectionChanged: (s) => setState(() => _entryType = s.first),
           ),
           const SizedBox(height: 12),
-          TextField(
-            key: const Key('draft_merchant_field'),
-            controller: _merchantCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Merchant / Description',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const Key('draft_amount_field'),
-            controller: _amountCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: 'Amount ($_currency)',
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            initialValue: _category,
-            decoration: const InputDecoration(
-              labelText: 'Category',
-              border: OutlineInputBorder(),
-            ),
-            items: _categories
-                .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                .toList(),
-            onChanged: (v) => setState(() => _category = v ?? 'Other'),
-          ),
-          if (accounts.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: _selectedAccountId,
-              decoration: const InputDecoration(
-                labelText: 'Payment account',
-                border: OutlineInputBorder(),
+          SpendGroup(
+            fields: true,
+            children: [
+              TextField(
+                key: const Key('draft_merchant_field'),
+                controller: _merchantCtrl,
+                decoration: const InputDecoration(labelText: 'Name or note'),
               ),
-              items: accounts
-                  .map(
-                    (a) => DropdownMenuItem(
-                      value: a.id,
-                      child: Text(
-                        '${a.name} (${Money.format(widget.controller.accountBalances[a.id] ?? 0, currency: a.currency)})',
-                      ),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (v) => setState(() => _selectedAccountId = v),
+              TextField(
+                key: const Key('draft_amount_field'),
+                controller: _amountCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(labelText: 'Amount ($_currency)'),
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: _category,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Category'),
+                items: _categories
+                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                    .toList(),
+                onChanged: (v) => setState(() => _category = v ?? 'Other'),
+              ),
+              if (accounts.isNotEmpty) ...[
+                DropdownButtonFormField<String>(
+                  initialValue: _selectedAccountId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Account'),
+                  items: accounts
+                      .map(
+                        (a) => DropdownMenuItem(
+                          value: a.id,
+                          child: Text(
+                            '${a.name} (${Money.format(widget.controller.accountBalances[a.id] ?? 0, currency: a.currency)})',
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) => setState(() => _selectedAccountId = v),
+                ),
+              ],
+            ],
+          ),
+          if (_statusMessage != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _statusMessage!,
+              key: const Key('draft_status_banner'),
+              style: TextStyle(
+                color: _statusIsError
+                    ? Theme.of(context).colorScheme.error
+                    : Theme.of(context).colorScheme.primary,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ],
           const SizedBox(height: 16),
           FilledButton(
             key: const Key('confirm_transaction_btn'),
-            onPressed: _confirmPayment,
-            child: const Text('Confirm payment'),
+            onPressed: _processing ? null : _confirmPayment,
+            child: const Text('Save transaction'),
           ),
-          if (widget.initialDraft != null) ...[
+          if (widget.initialDraft case final initialDraft?) ...[
             const SizedBox(height: 8),
             OutlinedButton(
               key: const Key('discard_active_draft_btn'),
               onPressed: () async {
-                await widget.controller.discardReceiptDraft(widget.initialDraft!.id);
-                if (context.mounted) Navigator.pop(context, false);
+                await widget.controller.discardReceiptDraft(initialDraft.id);
+                if (context.mounted) Navigator.pop(context);
               },
-              child: const Text('Discard pending draft'),
+              child: const Text('Discard draft'),
             ),
           ],
-          const SizedBox(height: 14),
-          // Visible provenance badge at the bottom of the mobile draft
-          Center(
-            child: Chip(
-              key: const Key('draft_source_badge'),
-              avatar: Icon(
-                _activeDraft?.inferenceSource == InferenceSource.onDevice
-                    ? Icons.verified_user_outlined
-                    : Icons.edit_outlined,
-                size: 16,
+          if (_activeDraft case final draft?) ...[
+            const SizedBox(height: 12),
+            Center(
+              child: Chip(
+                key: const Key('draft_source_badge'),
+                avatar: Icon(
+                  draft.inferenceSource == InferenceSource.onDevice
+                      ? Icons.verified_user_outlined
+                      : Icons.edit_outlined,
+                  size: 16,
+                ),
+                label: Text(draft.inferenceSource.receiptBadgeLabel),
               ),
-              label: Text(badgeLabel),
             ),
-          ),
+          ],
         ],
       ),
     );
   }
 }
+
+enum _ReceiptOption { camera, gallery, text }

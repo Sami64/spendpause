@@ -221,6 +221,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.tap(find.byTooltip('Budget settings'));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('send_test_notification_btn')), findsNothing);
 
     await tester.runAsync(() async {

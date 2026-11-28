@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="66dp" android:height="43dp"
+    android:viewportWidth="1000" android:viewportHeight="650">
+    <path android:fillColor="@color/spendpause_launch_ink"
+        android:pathData="M165,38 H644 A141,141 0,0 1,785 179 V409 A141,141 0,0 1,644 550 H165 A141,141 0,0 1,24 409 V179 A141,141 0,0 1,165 38 Z" />
+    <path android:fillColor="@color/spendpause_launch_slot"
+        android:pathData="M144,162 H267 A21,21 0,0 1,288 183 A21,21 0,0 1,267 205 H144 A21,21 0,0 1,123 183 A21,21 0,0 1,144 162 Z" />
+    <path android:fillColor="@color/spendpause_launch_background"
+        android:pathData="M421,382 A280,280 0,1 1,981 382 A280,280 0,1 1,421 382 Z" />
+    <path android:fillColor="@color/spendpause_launch_badge"
+        android:pathData="M461,391 A249,249 0,1 1,959 391 A249,249 0,1 1,461 391 Z" />
+    <path android:fillColor="@color/spendpause_launch_pause"
+        android:pathData="M673,300 Q692,300 692,319 V458 Q692,477 673,477 Q654,477 654,458 V319 Q654,300 673,300 Z M754,300 Q773,300 773,319 V458 Q773,477 754,477 Q735,477 735,458 V319 Q735,300 754,300 Z" />
+</vector>

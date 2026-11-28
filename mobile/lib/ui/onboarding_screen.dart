@@ -1,8 +1,13 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/spendpause_controller.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
+import 'local_ai_setup.dart';
+import 'setup_art.dart';
+import 'spend_appearance_picker.dart';
+import 'spend_style.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key, required this.controller});
@@ -13,440 +18,657 @@ class OnboardingScreen extends StatefulWidget {
   State<OnboardingScreen> createState() => _OnboardingScreenState();
 }
 
+enum _SetupStep { welcome, account, appearance, localAi, wallet }
+
 class _OnboardingScreenState extends State<OnboardingScreen> {
-  int _step = 0; // 0: Create account, 1: Add accounts/balances, 2: Bills & optional limits
-  bool _spendingOnly = false;
-  bool _noneRightNowBills = true;
+  static const _currencies = {
+    'GHS': 'Ghana cedi',
+    'USD': 'US dollar',
+    'EUR': 'Euro',
+    'GBP': 'Pound sterling',
+  };
+  static const _names = {
+    AccountType.bank: 'Bank',
+    AccountType.momo: 'MoMo',
+    AccountType.cash: 'Cash',
+  };
 
-  final _emailCtrl = TextEditingController();
-  final _passwordCtrl = TextEditingController();
-  final _bankCtrl = TextEditingController(text: '550');
-  final _momoCtrl = TextEditingController(text: '100');
-  final _cashCtrl = TextEditingController(text: '50');
-  final _billTitleCtrl = TextEditingController();
-  final _billAmountCtrl = TextEditingController();
-  final _limitAmountCtrl = TextEditingController();
-  final _paydayCtrl = TextEditingController();
-
-  String _limitCategory = 'Shopping';
+  final _balances = {
+    for (final type in AccountType.values) type: TextEditingController(),
+  };
+  late final _balanceChanges = Listenable.merge(_balances.values);
   String _currency = 'GHS';
-  String? _authFeedback;
-  bool _busy = false;
+  String? _error;
+  _SetupStep _step = _SetupStep.welcome;
+  bool _changingAppearance = false;
+  bool _saving = false;
 
   @override
   void dispose() {
-    _emailCtrl.dispose();
-    _passwordCtrl.dispose();
-    _bankCtrl.dispose();
-    _momoCtrl.dispose();
-    _cashCtrl.dispose();
-    _billTitleCtrl.dispose();
-    _billAmountCtrl.dispose();
-    _limitAmountCtrl.dispose();
-    _paydayCtrl.dispose();
+    for (final controller in _balances.values) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
-  Future<void> _tryCreateFirebaseAccount() async {
-    final email = _emailCtrl.text.trim();
-    final pass = _passwordCtrl.text;
-    if (email.isEmpty || pass.length < 6) {
-      setState(() {
-        _authFeedback = 'Enter a valid email and 6+ character password, or continue offline.';
-      });
-      return;
-    }
+  void _goTo(_SetupStep step) {
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
-      _busy = true;
-      _authFeedback = null;
+      _step = step;
+      _error = null;
+    });
+  }
+
+  Future<void> _authenticate({required bool create}) async {
+    final signedIn = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) =>
+          _SetupAuthDialog(controller: widget.controller, create: create),
+    );
+    if (mounted && signedIn == true) _goTo(_SetupStep.appearance);
+  }
+
+  Future<void> _changeAppearance(SpendAppearance value) async {
+    setState(() {
+      _changingAppearance = true;
+      _error = null;
     });
     try {
-      await widget.controller.sync.signIn(
-        email: email,
-        password: pass,
-        createAccount: true,
-      );
-      setState(() {
-        _authFeedback = 'Account created. Moving to account balances…';
-        _step = 1;
-      });
-    } catch (e) {
-      setState(() {
-        _authFeedback = 'Could not create online account now ($e). You can still continue locally.';
-      });
+      await widget.controller.setAppearance(value);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Couldn’t save appearance. Try again.');
+      }
     } finally {
-      setState(() => _busy = false);
+      if (mounted) setState(() => _changingAppearance = false);
     }
   }
 
-  Future<void> _finishOnboarding() async {
+  Future<void> _pickCurrency() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final currency = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 480),
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (context) {
+        final theme = Theme.of(context);
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Currency', style: theme.textTheme.titleLarge),
+                const SizedBox(height: 12),
+                for (final entry in _currencies.entries)
+                  ListTile(
+                    dense: false,
+                    selected: entry.key == _currency,
+                    selectedTileColor: theme.colorScheme.primaryContainer,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    title: Text(entry.value),
+                    subtitle: Text(entry.key),
+                    trailing: entry.key == _currency
+                        ? const Icon(Icons.check_rounded)
+                        : null,
+                    onTap: () => Navigator.pop(context, entry.key),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (mounted && currency != null) setState(() => _currency = currency);
+  }
+
+  Future<void> _finish({required bool skip}) async {
     final now = DateTime.now();
     final accounts = <AccountRecord>[];
 
-    if (!_spendingOnly) {
-      final bank = Money.parse(_bankCtrl.text, fallbackCurrency: _currency);
-      final momo = Money.parse(_momoCtrl.text, fallbackCurrency: _currency);
-      final cash = Money.parse(_cashCtrl.text, fallbackCurrency: _currency);
-
-      if (bank != null) {
-        accounts.add(AccountRecord(
-          id: 'acc_bank',
-          name: 'Bank',
-          type: AccountType.bank,
-          currency: _currency,
-          openingBalanceMinor: bank.amountMinor,
-          createdAt: now,
-        ));
-      }
-      if (momo != null) {
-        accounts.add(AccountRecord(
-          id: 'acc_momo',
-          name: 'MoMo',
-          type: AccountType.momo,
-          currency: _currency,
-          openingBalanceMinor: momo.amountMinor,
-          createdAt: now.add(const Duration(milliseconds: 1)),
-        ));
-      }
-      if (cash != null) {
-        accounts.add(AccountRecord(
-          id: 'acc_cash',
-          name: 'Cash',
-          type: AccountType.cash,
-          currency: _currency,
-          openingBalanceMinor: cash.amountMinor,
-          createdAt: now.add(const Duration(milliseconds: 2)),
-        ));
+    if (!skip) {
+      for (final entry in _balances.entries) {
+        final input = entry.value.text.trim();
+        if (input.isEmpty) continue;
+        final amount = Money.parse(input, fallbackCurrency: _currency);
+        if (amount == null) {
+          setState(() => _error = 'Check the ${_names[entry.key]} balance.');
+          return;
+        }
+        accounts.add(
+          AccountRecord(
+            id: 'acc_${entry.key.name}',
+            name: _names[entry.key]!,
+            type: entry.key,
+            currency: _currency,
+            openingBalanceMinor: amount.amountMinor,
+            createdAt: now.add(Duration(milliseconds: accounts.length)),
+          ),
+        );
       }
     }
 
-    final bills = <BillObligation>[];
-    if (!_noneRightNowBills) {
-      final parsedBill = Money.parse(_billAmountCtrl.text, fallbackCurrency: _currency);
-      if (parsedBill != null && _billTitleCtrl.text.trim().isNotEmpty) {
-        bills.add(BillObligation(
-          id: 'bill_${now.microsecondsSinceEpoch}',
-          title: _billTitleCtrl.text.trim(),
-          amountMinor: parsedBill.amountMinor,
-          currency: _currency,
-          dueDate: now.add(const Duration(days: 7)),
-        ));
-      }
-    }
-
-    final limits = <CategoryLimit>[];
-    final parsedLimit = Money.parse(_limitAmountCtrl.text, fallbackCurrency: _currency);
-    if (parsedLimit != null && parsedLimit.amountMinor > 0) {
-      limits.add(CategoryLimit(
-        id: 'lim_${_limitCategory.toLowerCase()}',
-        category: _limitCategory,
-        period: BudgetPeriod.monthly,
-        limitMinor: parsedLimit.amountMinor,
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.controller.completeOnboarding(
+        openingAccounts: accounts,
         currency: _currency,
-      ));
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = 'Couldn’t save setup. Try again.';
+        });
+      }
     }
-
-    final payday = int.tryParse(_paydayCtrl.text.trim());
-
-    await widget.controller.completeOnboarding(
-      openingAccounts: accounts,
-      initialBills: bills,
-      initialLimits: limits,
-      paydayDay: (payday != null && payday >= 1 && payday <= 31) ? payday : null,
-      currency: _currency,
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('SpendPause Setup'),
-        centerTitle: false,
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            Row(
-              children: [
-                _StepDot(active: _step == 0, label: '1. Account'),
-                const SizedBox(width: 8),
-                _StepDot(active: _step == 1, label: '2. Balances'),
-                const SizedBox(width: 8),
-                _StepDot(active: _step == 2, label: '3. Bills & Limits'),
-              ],
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final showBack = _step != _SetupStep.welcome;
+    final canGoBack = showBack && !_saving && !_changingAppearance;
+    void back() => _goTo(_SetupStep.values[_step.index - 1]);
+
+    return PopScope(
+      canPop: !showBack,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && canGoBack) back();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          leading: showBack
+              ? IconButton(
+                  tooltip: 'Back',
+                  onPressed: canGoBack ? back : null,
+                  icon: const BackButtonIcon(),
+                )
+              : null,
+          actions: [
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 20),
+              child: Center(
+                child: Semantics(
+                  label:
+                      'Step ${_step.index + 1} of ${_SetupStep.values.length}',
+                  child: Row(
+                    spacing: 5,
+                    children: [
+                      for (var i = 0; i < _SetupStep.values.length; i++)
+                        Container(
+                          width: i == _step.index ? 17 : 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(4),
+                            color: i <= _step.index
+                                ? scheme.primary
+                                : scheme.outlineVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
             ),
-            const SizedBox(height: 20),
-            if (_step == 0) ...[
-              Text(
-                'Create account',
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Your financial ledger stays privately on this phone. Sign in only if you want to pair with the SpendPause Chrome extension.',
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _emailCtrl,
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(
-                  labelText: 'Email (optional for Chrome pairing)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _passwordCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Password (optional)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              if (_authFeedback != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _authFeedback!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.primary),
-                ),
-              ],
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _busy ? null : _tryCreateFirebaseAccount,
-                child: const Text('Create account'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                key: const Key('onboarding_continue_local'),
-                onPressed: () => setState(() => _step = 1),
-                child: const Text('Continue locally without pairing'),
-              ),
-            ] else if (_step == 1) ...[
-              Text(
-                'Add an account',
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Enter opening balances to see your tracked total, or skip balances to start with spending history only.',
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _currency,
-                decoration: const InputDecoration(
-                  labelText: 'Primary currency',
-                  border: OutlineInputBorder(),
-                ),
-                items: const [
-                  DropdownMenuItem(value: 'GHS', child: Text('GHS (GH₵)')),
-                  DropdownMenuItem(value: 'USD', child: Text('USD (\$)')),
-                  DropdownMenuItem(value: 'EUR', child: Text('EUR (€)')),
-                  DropdownMenuItem(value: 'GBP', child: Text('GBP (£)')),
-                ],
-                onChanged: (v) => setState(() => _currency = v ?? 'GHS'),
-              ),
-              const SizedBox(height: 12),
-              SwitchListTile(
-                key: const Key('onboarding_skip_balances_switch'),
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Skip balances — track spending only'),
-                subtitle: const Text('You can add account balances anytime later.'),
-                value: _spendingOnly,
-                onChanged: (v) => setState(() => _spendingOnly = v),
-              ),
-              if (!_spendingOnly) ...[
-                const SizedBox(height: 8),
-                TextField(
-                  key: const Key('onboarding_bank_field'),
-                  controller: _bankCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: 'Bank opening balance ($_currency)',
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  key: const Key('onboarding_momo_field'),
-                  controller: _momoCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: 'MoMo opening balance ($_currency)',
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  key: const Key('onboarding_cash_field'),
-                  controller: _cashCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: 'Cash opening balance ($_currency)',
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  OutlinedButton(
-                    onPressed: () => setState(() => _step = 0),
-                    child: const Text('Back'),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      key: const Key('onboarding_next_to_bills'),
-                      onPressed: () => setState(() => _step = 2),
-                      child: const Text('Next'),
-                    ),
-                  ),
-                ],
-              ),
-            ] else ...[
-              Text(
-                'Upcoming bills & optional limits',
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-              ),
-              const SizedBox(height: 12),
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(
-                    value: true,
-                    label: Text('None right now'),
-                  ),
-                  ButtonSegment(
-                    value: false,
-                    label: Text('Add a bill'),
-                  ),
-                ],
-                selected: {_noneRightNowBills},
-                onSelectionChanged: (s) =>
-                    setState(() => _noneRightNowBills = s.first),
-              ),
-              if (!_noneRightNowBills) ...[
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _billTitleCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Bill name (e.g. ECG Prepaid)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _billAmountCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: 'Amount ($_currency)',
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 20),
-              const Text(
-                'Optional monthly category limit (leave blank to skip)',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _limitCategory,
-                      decoration: const InputDecoration(
-                        labelText: 'Category',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: 'Shopping', child: Text('Shopping')),
-                        DropdownMenuItem(value: 'Groceries', child: Text('Groceries')),
-                        DropdownMenuItem(value: 'Dining', child: Text('Dining')),
-                        DropdownMenuItem(value: 'Transport', child: Text('Transport')),
-                      ],
-                      onChanged: (v) =>
-                          setState(() => _limitCategory = v ?? 'Shopping'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: _limitAmountCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        labelText: 'Limit ($_currency)',
-                        border: const OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _paydayCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Payday day of month (optional, 1-31)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 24),
-              Row(
-                children: [
-                  OutlinedButton(
-                    onPressed: () => setState(() => _step = 1),
-                    child: const Text('Back'),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      key: const Key('onboarding_finish_btn'),
-                      onPressed: _finishOnboarding,
-                      child: const Text('Finish setup'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
           ],
         ),
+        body: SafeArea(
+          top: false,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 500),
+              child: SpendPageTransition(
+                slide: true,
+                child: ListView(
+                  key: ValueKey(_step),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: spendPagePadding,
+                  children: switch (_step) {
+                    _SetupStep.welcome => _welcome(),
+                    _SetupStep.account => _account(),
+                    _SetupStep.appearance => _appearance(theme),
+                    _SetupStep.localAi => _localAi(),
+                    _SetupStep.wallet => _wallet(theme),
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _welcome() => [
+    const SizedBox(height: 28),
+    const SetupArt(0),
+    const SizedBox(height: 16),
+    const SpendPageTitle(
+      'Pause before you pay.',
+      description: 'See what you’ll have left before you buy.',
+    ),
+    FilledButton.icon(
+      key: const Key('onboarding_continue_local'),
+      onPressed: () => _goTo(_SetupStep.account),
+      label: const Text('Get started'),
+      icon: const Icon(Icons.arrow_forward_rounded, size: 19),
+      iconAlignment: IconAlignment.end,
+    ),
+  ];
+
+  List<Widget> _account() {
+    final sync = widget.controller.sync;
+    return [
+      const SpendPageTitle(
+        'Your account',
+        description: 'Use an account to pair with Chrome.',
+      ),
+      if (sync.isSignedIn) ...[
+        SpendNote('Signed in as ${sync.currentEmail ?? sync.currentUid}'),
+        const SizedBox(height: 20),
+        FilledButton(
+          key: const Key('onboarding_account_continue'),
+          onPressed: () => _goTo(_SetupStep.appearance),
+          child: const Text('Continue'),
+        ),
+      ] else ...[
+        FilledButton(
+          key: const Key('onboarding_sign_in'),
+          onPressed: () => _authenticate(create: false),
+          child: const Text('Sign in'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: () => _authenticate(create: true),
+          child: const Text('Create account'),
+        ),
+        const SizedBox(height: 8),
+        TextButton(
+          key: const Key('onboarding_account_continue'),
+          onPressed: () => _goTo(_SetupStep.appearance),
+          child: const Text('Continue without an account'),
+        ),
+      ],
+    ];
+  }
+
+  List<Widget> _appearance(ThemeData theme) => [
+    const SpendPageTitle('Choose your theme'),
+    SpendGroup(
+      children: [
+        for (final appearance in SpendAppearance.values)
+          ListTile(
+            minTileHeight: 56,
+            leading: Icon(appearance.icon),
+            title: Text(appearance.label),
+            subtitle: appearance == SpendAppearance.system
+                ? const Text('Match your phone')
+                : null,
+            selected: appearance == widget.controller.appearance,
+            selectedTileColor: theme.colorScheme.primaryContainer,
+            trailing: appearance == widget.controller.appearance
+                ? const Icon(Icons.check_rounded)
+                : null,
+            onTap: _changingAppearance
+                ? null
+                : () => _changeAppearance(appearance),
+          ),
+      ],
+    ),
+    if (_error case final message?)
+      Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Semantics(
+          liveRegion: true,
+          child: Text(
+            message,
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
+        ),
+      ),
+    const SizedBox(height: 20),
+    FilledButton(
+      key: const Key('onboarding_theme_continue'),
+      onPressed: _changingAppearance ? null : () => _goTo(_SetupStep.localAi),
+      child: const Text('Continue'),
+    ),
+  ];
+
+  List<Widget> _localAi() => [
+    const SpendPageTitle('On-device AI'),
+    LocalAiSetup(
+      ai: widget.controller.ai,
+      onContinue: () => _goTo(_SetupStep.wallet),
+    ),
+  ];
+
+  List<Widget> _wallet(ThemeData theme) => [
+    SpendPageTitle(
+      'What’s in your wallet?',
+      description: widget.controller.sync.isSignedIn
+          ? 'Add the balances you want to track on this phone.'
+          : 'Add the balances you want to track.',
+    ),
+    AnimatedBuilder(
+      animation: _balanceChanges,
+      builder: (context, _) {
+        var total = 0;
+        for (final balance in _balances.values) {
+          total +=
+              Money.parse(
+                balance.text,
+                fallbackCurrency: _currency,
+              )?.amountMinor ??
+              0;
+        }
+        final scheme = theme.colorScheme;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 12, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Starting balance',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      key: const Key('onboarding_currency'),
+                      onPressed: _saving ? null : _pickCurrency,
+                      label: Text(_currency),
+                      icon: const Icon(Icons.expand_more_rounded, size: 18),
+                      iconAlignment: IconAlignment.end,
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SpendPageTransition(
+                        child: Text(
+                          Money.format(total, currency: _currency),
+                          key: ValueKey((_currency, total)),
+                          style: theme.textTheme.headlineLarge?.copyWith(
+                            color: scheme.onSurface,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (MediaQuery.textScalerOf(context).scale(14) <= 19)
+                      const SetupArt(1),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+    const SizedBox(height: 12),
+    SpendGroup(
+      children: [
+        for (final entry in _balances.entries)
+          _BalanceField(
+            key: ValueKey(entry.key),
+            type: entry.key,
+            label: _names[entry.key]!,
+            controller: entry.value,
+            enabled: !_saving,
+          ),
+      ],
+    ),
+    if (_error case final message?)
+      Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Semantics(
+          liveRegion: true,
+          child: Text(
+            message,
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
+        ),
+      ),
+    const SizedBox(height: 20),
+    FilledButton(
+      key: const Key('onboarding_finish_btn'),
+      onPressed: _saving ? null : () => _finish(skip: false),
+      child: Text(_saving ? 'Saving…' : 'Open SpendPause'),
+    ),
+    const SizedBox(height: 4),
+    TextButton(
+      key: const Key('onboarding_skip_balances_switch'),
+      onPressed: _saving ? null : () => _finish(skip: true),
+      child: const Text('Skip for now'),
+    ),
+  ];
+}
+
+class _BalanceField extends StatelessWidget {
+  const _BalanceField({
+    super.key,
+    required this.type,
+    required this.label,
+    required this.controller,
+    required this.enabled,
+  });
+
+  final AccountType type;
+  final String label;
+  final TextEditingController controller;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final icon = switch (type) {
+      AccountType.bank => Icons.account_balance_outlined,
+      AccountType.momo => Icons.phone_android_rounded,
+      AccountType.cash => Icons.payments_outlined,
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 10, 6),
+      child: Row(
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primaryContainer,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Icon(icon, size: 19, color: theme.colorScheme.primary),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text(label, style: theme.textTheme.titleMedium)),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Semantics(
+              label: '$label balance',
+              child: TextField(
+                key: ValueKey('onboarding_${type.name}_field'),
+                controller: controller,
+                enabled: enabled,
+                textAlign: TextAlign.end,
+                style: theme.textTheme.titleMedium,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                textInputAction: type == AccountType.cash
+                    ? TextInputAction.done
+                    : TextInputAction.next,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                ],
+                decoration: InputDecoration(
+                  hintText: '0.00',
+                  hintStyle: TextStyle(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  filled: true,
+                  fillColor: theme.colorScheme.surfaceContainerLow,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 12,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _StepDot extends StatelessWidget {
-  const _StepDot({required this.active, required this.label});
+class _SetupAuthDialog extends StatefulWidget {
+  const _SetupAuthDialog({required this.controller, required this.create});
 
-  final bool active;
-  final String label;
+  final SpendPauseController controller;
+  final bool create;
 
   @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: active ? cs.primaryContainer : cs.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-          color: active ? cs.onPrimaryContainer : cs.onSurfaceVariant,
+  State<_SetupAuthDialog> createState() => _SetupAuthDialogState();
+}
+
+class _SetupAuthDialogState extends State<_SetupAuthDialog> {
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    if (_email.text.trim().isEmpty || _password.text.isEmpty) {
+      setState(() => _error = 'Enter your email and password.');
+      return;
+    }
+
+    if (widget.create && _password.text.length < 6) {
+      setState(() => _error = 'Use at least 6 characters for your password.');
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.controller.sync.signIn(
+        email: _email.text.trim(),
+        password: _password.text,
+        createAccount: widget.create,
+      );
+      if (!mounted) return;
+      TextInput.finishAutofillContext();
+      Navigator.pop(context, true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = widget.create
+            ? 'Couldn’t create an account. Check your details and try again.'
+            : 'Couldn’t sign in. Check your details and try again.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: AlertDialog(
+      title: Text(widget.create ? 'Create account' : 'Sign in'),
+      scrollable: true,
+      content: AutofillGroup(
+        onDisposeAction: AutofillContextAction.cancel,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 12,
+          children: [
+            TextField(
+              controller: _email,
+              enabled: !_busy,
+              autofillHints: const [AutofillHints.username],
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(labelText: 'Email'),
+            ),
+            TextField(
+              controller: _password,
+              enabled: !_busy,
+              autofillHints: [
+                widget.create
+                    ? AutofillHints.newPassword
+                    : AutofillHints.password,
+              ],
+              obscureText: true,
+              onSubmitted: (_) => _submit(),
+              decoration: const InputDecoration(labelText: 'Password'),
+            ),
+            if (_error case final message?)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  message,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+          ],
         ),
       ),
-    );
-  }
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _submit,
+          child: Text(
+            widget.create
+                ? (_busy ? 'Creating account…' : 'Create account')
+                : (_busy ? 'Signing in…' : 'Sign in'),
+          ),
+        ),
+      ],
+    ),
+  );
 }

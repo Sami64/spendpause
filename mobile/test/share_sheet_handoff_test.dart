@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show AppLifecycleState;
@@ -16,81 +17,86 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
 
-  test('Shared OCR text & non-receipt share validation via share channel', () async {
-    const channel = MethodChannel('com.spendpause.app/ai_logic_share_test');
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'interpretPrivateReceiptLocalOnly') {
-        final rawText = call.arguments['rawText'] as String?;
-        return <String, dynamic>{
-          'extractedText': rawText ?? '',
-          'inferenceSource': 'MANUAL',
-        };
-      }
-      if (call.method == 'consumePendingSharedContent') {
-        return <String, dynamic>{
-          'text': 'Debit Alert: GHS 80.00 spent at Makola Fresh Mart on 2026-11-21 via Bank Card. Ref: TXN-882104.',
-          'imagePath': null,
-        };
-      }
-      return null;
-    });
+  test(
+    'Shared OCR text & non-receipt share validation via share channel',
+    () async {
+      const channel = MethodChannel('com.spendpause.app/ai_logic_share_test');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'interpretPrivateReceiptLocalOnly') {
+              final rawText = call.arguments['rawText'] as String?;
+              return <String, dynamic>{
+                'extractedText': rawText ?? '',
+                'inferenceSource': 'MANUAL',
+              };
+            }
+            if (call.method == 'consumePendingSharedContent') {
+              return <String, dynamic>{
+                'text': 'Debit Alert: GHS 80.00 spent at Makola Fresh Mart on 2026-11-21 via Bank Card. Ref: TXN-882104.',
+                'imagePath': null,
+              };
+            }
+            return null;
+          });
 
-    final gateway = NativeSpendPauseAiGateway(
-      channel: channel,
-      enableFlutterCloudGrounding: false,
-    );
+      final gateway = NativeSpendPauseAiGateway(
+        channel: channel,
+        enableFlutterCloudGrounding: false,
+      );
 
-    final shared = await gateway.consumePendingSharedContent();
-    expect(shared, isNotNull);
-    expect(shared!.text, contains('Makola Fresh Mart'));
+      final shared = await gateway.consumePendingSharedContent();
+      expect(shared, isNotNull);
+      expect(shared!.text, contains('Makola Fresh Mart'));
 
-    // Valid multi-line OCR shared from iOS ShareExtension summarizes cleanly
-    final validDraft = await gateway.interpretPrivateReceipt(
-      sourceChannel: 'share',
-      rawText: '9:41\n5G\nReceipt\nMakola Fresh Mart\n2026-11-21\nTotal: GHS 80.00\nRef: TXN-882104',
-    );
-    expect(validDraft.errorMessage, isNull);
-    expect(validDraft.amountMinor, 8000);
-    expect(validDraft.rawSnippet, contains('GHS 80.00'));
-    expect(validDraft.rawSnippet, isNot(contains('9:41')));
+      // Valid multi-line OCR shared from iOS ShareExtension summarizes cleanly
+      final validDraft = await gateway.interpretPrivateReceipt(
+        sourceChannel: 'share',
+        rawText: '9:41\n5G\nReceipt\nMakola Fresh Mart\n2026-11-21\nTotal: GHS 80.00\nRef: TXN-882104',
+      );
+      expect(validDraft.errorMessage, isNull);
+      expect(validDraft.amountMinor, 8000);
+      expect(validDraft.rawSnippet, contains('GHS 80.00'));
+      expect(validDraft.rawSnippet, isNot(contains('9:41')));
 
-    // Non-receipt shared text produces clear validation error
-    final invalidDraft = await gateway.interpretPrivateReceipt(
-      sourceChannel: 'share',
-      rawText: 'Hey are we still meeting for lunch later?',
-    );
-    expect(invalidDraft.errorMessage, isNotNull);
-    expect(invalidDraft.amountMinor, 0);
+      // Non-receipt shared text produces clear validation error
+      final invalidDraft = await gateway.interpretPrivateReceipt(
+        sourceChannel: 'share',
+        rawText: 'Hey are we still meeting for lunch later?',
+      );
+      expect(invalidDraft.errorMessage, isNotNull);
+      expect(invalidDraft.amountMinor, 0);
 
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, null);
-  });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    },
+  );
 
-  testWidgets('HomeShell consumes shared content on cold start and resume', (tester) async {
+  testWidgets('HomeShell consumes shared content on cold start and resume', (
+    tester,
+  ) async {
     const channel = MethodChannel('com.spendpause.app/ai_logic_share_ui');
     var sharedPayload = 'Debit Alert: GHS 80.00 spent at Makola Fresh Mart';
     var pendingCount = 1;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'consumePendingSharedContent') {
-        if (pendingCount > 0) {
-          pendingCount -= 1;
-          return <String, dynamic>{
-            'text': sharedPayload,
-            'imagePath': null,
-          };
-        }
-        return <String, dynamic>{'text': null, 'imagePath': null};
-      }
-      if (call.method == 'interpretPrivateReceiptLocalOnly') {
-        return <String, dynamic>{
-          'extractedText': call.arguments['rawText'],
-          'inferenceSource': 'MANUAL',
-        };
-      }
-      return null;
-    });
+          if (call.method == 'consumePendingSharedContent') {
+            if (pendingCount > 0) {
+              pendingCount -= 1;
+              return <String, dynamic>{
+                'text': sharedPayload,
+                'imagePath': null,
+              };
+            }
+            return <String, dynamic>{'text': null, 'imagePath': null};
+          }
+          if (call.method == 'interpretPrivateReceiptLocalOnly') {
+            return <String, dynamic>{
+              'extractedText': call.arguments['rawText'],
+              'inferenceSource': 'MANUAL',
+            };
+          }
+          return null;
+        });
 
     late SpendPauseLocalDatabase db;
     late SpendPauseController controller;
@@ -124,16 +130,23 @@ void main() {
       );
     });
 
+    Future<void> waitForAmount(String amount) async {
+      final field = find.text(amount);
+      for (var i = 0; i < 160 && field.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 16)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(field, findsOneWidget);
+      await tester.pumpAndSettle();
+    }
+
     await tester.pumpWidget(SpendPauseApp(controller: controller));
-    await tester.runAsync(() async {
-      await tester.pump();
-      await tester.pump();
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-    });
-    await tester.pumpAndSettle();
+    await waitForAmount('80.00');
 
     // Auto-opened LogTransactionScreen with shared Makola Fresh Mart 80.00 draft
-    expect(find.text('Log a transaction'), findsOneWidget);
+    expect(find.text('New transaction'), findsOneWidget);
     expect(find.text('Makola Fresh Mart'), findsWidgets);
     expect(find.text('80.00'), findsOneWidget);
 
@@ -142,15 +155,10 @@ void main() {
     await tester.pumpAndSettle();
     sharedPayload = 'Debit Alert: GHS 45.00 spent at Osu Market';
     pendingCount = 1;
-    await tester.runAsync(() async {
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pump();
-      await tester.pump();
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-    });
-    await tester.pumpAndSettle();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await waitForAmount('45.00');
 
-    expect(find.text('Log a transaction'), findsOneWidget);
+    expect(find.text('New transaction'), findsOneWidget);
     expect(find.text('Osu Market'), findsWidgets);
     expect(find.text('45.00'), findsOneWidget);
 

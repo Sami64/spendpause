@@ -1,3 +1,5 @@
+enum SpendAppearance { system, light, dark }
+
 enum AccountType { bank, momo, cash }
 
 enum TransactionType { expense, income, refund, transfer, billPayment, adjustment }

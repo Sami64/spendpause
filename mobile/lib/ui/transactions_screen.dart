@@ -4,6 +4,8 @@ import '../data/spendpause_controller.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
 import 'pending_drafts_section.dart';
+import 'log_transaction_screen.dart';
+import 'spend_style.dart';
 
 class TransactionsScreen extends StatelessWidget {
   const TransactionsScreen({super.key, required this.controller});
@@ -13,9 +15,7 @@ class TransactionsScreen extends StatelessWidget {
   Future<void> _showTransferDialog(BuildContext context) async {
     if (controller.accounts.length < 2) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Add at least two accounts to record a transfer.'),
-        ),
+        const SnackBar(content: Text('Add two accounts to log a transfer.')),
       );
       return;
     }
@@ -29,41 +29,49 @@ class TransactionsScreen extends StatelessWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Transfer between accounts'),
+          title: const Text('Log a transfer'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               DropdownButtonFormField<String>(
                 initialValue: fromId,
-                decoration: const InputDecoration(labelText: 'From account'),
+                decoration: const InputDecoration(labelText: 'From'),
                 items: controller.accounts
-                    .map((a) => DropdownMenuItem(value: a.id, child: Text(a.name)))
+                    .map(
+                      (a) => DropdownMenuItem(value: a.id, child: Text(a.name)),
+                    )
                     .toList(),
                 onChanged: (v) => setModalState(() => fromId = v ?? fromId),
               ),
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
                 initialValue: toId,
-                decoration: const InputDecoration(labelText: 'To account'),
+                decoration: const InputDecoration(labelText: 'To'),
                 items: controller.accounts
-                    .map((a) => DropdownMenuItem(value: a.id, child: Text(a.name)))
+                    .map(
+                      (a) => DropdownMenuItem(value: a.id, child: Text(a.name)),
+                    )
                     .toList(),
                 onChanged: (v) => setModalState(() => toId = v ?? toId),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: amountCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: InputDecoration(
-                  labelText: 'Transfer amount (${controller.primaryCurrency})',
+                  labelText: 'Amount (${controller.primaryCurrency})',
                 ),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: feeCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: InputDecoration(
-                  labelText: 'Separate fee (${controller.primaryCurrency}, optional)',
+                  labelText: 'Fee (${controller.primaryCurrency}, optional)',
                 ),
               ),
             ],
@@ -94,7 +102,7 @@ class TransactionsScreen extends StatelessWidget {
                 );
                 if (ctx.mounted) Navigator.pop(ctx);
               },
-              child: const Text('Record transfer'),
+              child: const Text('Save transfer'),
             ),
           ],
         ),
@@ -104,9 +112,8 @@ class TransactionsScreen extends StatelessWidget {
 
   Future<void> _showReconcileDialog(BuildContext context) async {
     if (controller.accounts.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add an account first to reconcile its balance.')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Add an account first.')));
       return;
     }
 
@@ -119,7 +126,7 @@ class TransactionsScreen extends StatelessWidget {
         builder: (ctx, setModalState) {
           final current = controller.accountBalances[selectedAcc.id] ?? 0;
           return AlertDialog(
-            title: const Text('Reconcile account balance'),
+            title: const Text('Adjust a balance'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -128,10 +135,15 @@ class TransactionsScreen extends StatelessWidget {
                   initialValue: selectedAcc.id,
                   decoration: const InputDecoration(labelText: 'Account'),
                   items: controller.accounts
-                      .map((a) => DropdownMenuItem(value: a.id, child: Text(a.name)))
+                      .map(
+                        (a) =>
+                            DropdownMenuItem(value: a.id, child: Text(a.name)),
+                      )
                       .toList(),
                   onChanged: (v) {
-                    final found = controller.accounts.firstWhere((a) => a.id == v);
+                    final found = controller.accounts.firstWhere(
+                      (a) => a.id == v,
+                    );
                     setModalState(() => selectedAcc = found);
                   },
                 ),
@@ -142,7 +154,9 @@ class TransactionsScreen extends StatelessWidget {
                 const SizedBox(height: 8),
                 TextField(
                   controller: actualCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   decoration: InputDecoration(
                     labelText: 'Actual balance (${selectedAcc.currency})',
                   ),
@@ -191,19 +205,23 @@ class TransactionsScreen extends StatelessWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Edit confirmed entry'),
+          title: const Text('Edit transaction'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
                 controller: merchantCtrl,
-                decoration: const InputDecoration(labelText: 'Merchant / Title'),
+                decoration: const InputDecoration(labelText: 'Name or note'),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: amountCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(labelText: 'Amount (${tx.currency})'),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: 'Amount (${tx.currency})',
+                ),
               ),
               const SizedBox(height: 8),
               DropdownButtonFormField<TransactionType>(
@@ -246,7 +264,9 @@ class TransactionsScreen extends StatelessWidget {
                     merchant: merchantCtrl.text.trim(),
                     amountMinor: parsed.amountMinor,
                     type: type,
-                    category: category.trim().isEmpty ? tx.category : category.trim(),
+                    category: category.trim().isEmpty
+                        ? tx.category
+                        : category.trim(),
                   ),
                 );
                 if (ctx.mounted) Navigator.pop(ctx);
@@ -262,68 +282,145 @@ class TransactionsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final txs = controller.transactions;
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            OutlinedButton.icon(
-              onPressed: () => _showTransferDialog(context),
-              icon: const Icon(Icons.swap_horiz),
-              label: const Text('Transfer'),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => _showReconcileDialog(context),
-              icon: const Icon(Icons.tune),
-              label: const Text('Reconcile balance'),
-            ),
-          ],
-        ),
-        if (controller.pendingDrafts.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          PendingDraftsSection(controller: controller),
-        ],
-        const SizedBox(height: 16),
-        if (txs.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Text(
-                'No confirmed transactions yet. Tap "Log a transaction" on Home to record spending, income, or refunds.',
-              ),
-            ),
-          )
-        else
-          ...txs.map((tx) {
-            final isInflow = tx.type == TransactionType.income ||
-                tx.type == TransactionType.refund ||
-                (tx.type == TransactionType.adjustment && tx.amountMinor > 0);
-            final prefix = tx.type == TransactionType.transfer
-                ? ''
-                : (isInflow ? '+' : '-');
-            final attachedCount = tx.attachedReceiptHashes.length;
-            return Card(
-              child: ListTile(
-                title: Text(tx.merchant),
-                subtitle: Text(
-                  '${tx.category} · ${tx.type.name}'
-                  '${attachedCount > 1 ? ' · $attachedCount receipts attached' : ''}'
-                  ' · ${tx.inferenceSource.receiptBadgeLabel}',
-                ),
-                trailing: Text(
-                  '$prefix${Money.format(tx.amountMinor.abs(), currency: tx.currency)}',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: isInflow ? Colors.teal.shade700 : null,
+    final scheme = Theme.of(context).colorScheme;
+    final dates = MaterialLocalizations.of(context);
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: spendPagePadding.copyWith(bottom: txs.isEmpty ? 32 : 0),
+          sliver: SliverList.list(
+            children: [
+              const SpendPageTitle('Activity'),
+              Row(
+                spacing: 8,
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              LogTransactionScreen(controller: controller),
+                        ),
+                      ),
+                      icon: const Icon(Icons.add_rounded),
+                      label: const Text('Log transaction'),
+                    ),
                   ),
-                ),
-                onTap: () => _showEditTransactionDialog(context, tx),
+                  PopupMenuButton<_ActivityAction>(
+                    tooltip: 'More activity actions',
+                    icon: const Icon(Icons.more_horiz_rounded),
+                    onSelected: (action) => switch (action) {
+                      _ActivityAction.transfer => _showTransferDialog(context),
+                      _ActivityAction.adjust => _showReconcileDialog(context),
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: _ActivityAction.transfer,
+                        child: Text('Log a transfer'),
+                      ),
+                      PopupMenuItem(
+                        value: _ActivityAction.adjust,
+                        child: Text('Adjust a balance'),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-            );
-          }),
+              if (controller.pendingDrafts.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                PendingDraftsSection(controller: controller),
+              ],
+              const SizedBox(height: 22),
+              if (txs.isEmpty)
+                const SpendNote('No transactions yet')
+              else
+                const SpendSectionLabel('Transactions'),
+            ],
+          ),
+        ),
+        if (txs.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+            sliver: SliverList.builder(
+              itemCount: txs.length,
+              itemBuilder: (context, index) {
+                final tx = txs[index];
+                return Material(
+                  color: scheme.surface,
+                  borderRadius: BorderRadius.vertical(
+                    top: index == 0 ? const Radius.circular(18) : Radius.zero,
+                    bottom: index == txs.length - 1
+                        ? const Radius.circular(18)
+                        : Radius.zero,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    children: [
+                      if (index != 0) const Divider(indent: 16, endIndent: 16),
+                      _TransactionRow(
+                        transaction: tx,
+                        date: dates.formatShortMonthDay(
+                          tx.occurredAt.toLocal(),
+                        ),
+                        creditColor: scheme.primary,
+                        onTap: () => _showEditTransactionDialog(context, tx),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
       ],
+    );
+  }
+}
+
+enum _ActivityAction { transfer, adjust }
+
+class _TransactionRow extends StatelessWidget {
+  const _TransactionRow({
+    required this.transaction,
+    required this.date,
+    required this.creditColor,
+    required this.onTap,
+  });
+
+  final TransactionRecord transaction;
+  final String date;
+  final Color creditColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tx = transaction;
+    final inflow =
+        tx.type == TransactionType.income ||
+        tx.type == TransactionType.refund ||
+        (tx.type == TransactionType.adjustment && tx.amountMinor > 0);
+    final sign = tx.type == TransactionType.transfer
+        ? ''
+        : (inflow ? '+' : '−');
+    final attachedCount = tx.attachedReceiptHashes.length;
+    return ListTile(
+      minTileHeight: 68,
+      title: Text(tx.merchant),
+      subtitle: Text(
+        '${tx.category} · $date'
+        '${attachedCount > 0 ? ' · $attachedCount ${attachedCount == 1 ? 'receipt' : 'receipts'}' : ''}',
+      ),
+      trailing: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 116),
+        child: Text(
+          '$sign${Money.format(tx.amountMinor.abs(), currency: tx.currency)}',
+          textAlign: TextAlign.end,
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            color: inflow ? creditColor : null,
+          ),
+        ),
+      ),
+      onTap: onTap,
     );
   }
 }

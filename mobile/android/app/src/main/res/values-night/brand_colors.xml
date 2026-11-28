@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="spendpause_launch_background">#101614</color>
+    <color name="spendpause_launch_ink">#DAEEE3</color>
+    <color name="spendpause_launch_slot">#0A2228</color>
+    <color name="spendpause_launch_badge">#4CB87B</color>
+    <color name="spendpause_launch_pause">#0A2228</color>
+</resources>

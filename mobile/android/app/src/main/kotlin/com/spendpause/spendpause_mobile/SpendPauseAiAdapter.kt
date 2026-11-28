@@ -11,7 +11,8 @@ import com.google.firebase.ai.InferenceSource
 import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.OnDeviceModelOption
 import com.google.firebase.ai.ai
-import com.google.firebase.ai.ondevice.FirebaseAIOnDevice
+import com.google.firebase.ai.DownloadStatus
+import com.google.firebase.ai.OnDeviceModelStatus
 import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.PublicPreviewAPI
@@ -24,6 +25,7 @@ import com.google.firebase.initialize
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import org.json.JSONObject
 import java.io.File
@@ -66,23 +68,83 @@ class SpendPauseAiAdapter(private val context: Context) {
         appCheckInstalled = true
     }
 
+    private val deviceModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = CLOUD_FALLBACK_MODEL,
+            onDeviceConfig = OnDeviceConfig(
+                mode = InferenceMode.ONLY_ON_DEVICE,
+                modelOption = OnDeviceModelOption.STABLE,
+            ),
+        ).onDeviceExtension
+    }
+    private var modelDownloadActive = false
+    private var modelDownloadSize: Long? = null
+    private var modelDownloadBytes = 0L
+
     suspend fun getDiagnostics(): Map<String, Any?> {
         ensureInitialized()
-        val statusString = try {
-            val status = FirebaseAIOnDevice.checkStatus()
-            status.toString()
-        } catch (e: Throwable) {
-            "UNAVAILABLE (${e.message})"
+        val status = if (modelDownloadActive) {
+            "downloading"
+        } else {
+            try {
+                val extension = deviceModel
+                if (extension == null) {
+                    "unavailable"
+                } else {
+                    when (extension.checkStatus()) {
+                        OnDeviceModelStatus.AVAILABLE -> "ready"
+                        OnDeviceModelStatus.DOWNLOADABLE -> "downloadable"
+                        OnDeviceModelStatus.DOWNLOADING -> "downloading"
+                        OnDeviceModelStatus.UNAVAILABLE -> "unavailable"
+                        else -> "unknown"
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "Could not check on-device model status", e)
+                "unknown"
+            }
         }
-        val available = statusString.contains("AVAILABLE", ignoreCase = true) &&
-            !statusString.contains("UNAVAILABLE", ignoreCase = true)
         return mapOf(
             "platform" to "android",
-            "localModelAvailable" to available,
-            "localModelDescription" to "AICore Gemini Nano: $statusString (ML Kit local OCR ready)",
+            "localModelAvailable" to (status == "ready"),
+            "localModelStatus" to status,
+            "localModelDescription" to "Gemini Nano",
+            "downloadProgress" to modelDownloadSize?.takeIf { modelDownloadActive && it > 0 }
+                ?.let { (modelDownloadBytes.toDouble() / it).coerceIn(0.0, 1.0) },
             "appCheckReady" to appCheckInstalled,
         )
     }
+
+    suspend fun downloadLocalModel() {
+        ensureInitialized()
+        if (modelDownloadActive) return
+        modelDownloadActive = true
+        modelDownloadBytes = 0
+        modelDownloadSize = null
+        try {
+            val extension = checkNotNull(deviceModel) { "On-device AI unavailable" }
+            when (extension.checkStatus()) {
+                OnDeviceModelStatus.AVAILABLE, OnDeviceModelStatus.DOWNLOADING -> return
+                OnDeviceModelStatus.DOWNLOADABLE -> {
+                    extension.download().collect { update ->
+                        when (update) {
+                            is DownloadStatus.DownloadStarted ->
+                                modelDownloadSize = update.bytesToDownload
+                            is DownloadStatus.DownloadInProgress ->
+                                modelDownloadBytes = update.totalBytesDownloaded
+                            is DownloadStatus.DownloadFailed -> throw update.exception
+                            else -> Unit
+                        }
+                    }
+                }
+                else -> error("On-device AI cannot be downloaded")
+            }
+        } finally {
+            modelDownloadActive = false
+        }
+    }
+
 
     private fun decodeDownscaledBitmap(imagePath: String?): Bitmap? {
         if (imagePath.isNullOrBlank()) return null
@@ -215,7 +277,6 @@ class SpendPauseAiAdapter(private val context: Context) {
                 "inferenceSource" to "ON_DEVICE",
                 "modelName" to modelLabel,
                 "extractedText" to combinedText,
-                "statusNote" to "Processed on-device via $modelLabel.",
             )
         }
 
@@ -231,11 +292,11 @@ class SpendPauseAiAdapter(private val context: Context) {
             "modelName" to null,
             "extractedText" to combinedText,
             "statusNote" to if (ocrText != null) {
-                "Read receipt photo on-device with ML Kit OCR (Gemini Nano AICore unavailable on this phone). Review and confirm below."
+                "Read from your photo. Check the details below."
             } else if (bitmap != null) {
-                "Photo captured, but no readable text was detected. Enter the amount manually below."
+                "Couldn’t read the photo. Enter the amount below."
             } else {
-                "Gemini Nano AICore unavailable on this phone. Draft pre-filled for manual review."
+                "Check the details before saving."
             },
         )
     }
@@ -362,7 +423,7 @@ class SpendPauseAiAdapter(private val context: Context) {
             tools = listOf(Tool.googleSearch()),
         )
         val response = model.generateContent(
-            "Find 2 to 3 realistic cheaper alternatives for \"$productTitle\" compared to $currency $major. Be concise."
+            "Find 2 to 3 realistic cheaper alternatives for \"$productTitle\" compared to $currency $major. Use one short line per option. Include the price when available. Skip the introduction and recap."
         )
         val gm = response.candidates.firstOrNull()?.groundingMetadata
         val sources = gm?.groundingChunks?.mapNotNull { chunk ->

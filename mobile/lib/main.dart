@@ -7,13 +7,19 @@ import 'data/firebase_sync_service.dart';
 import 'data/local_database.dart';
 import 'data/native_ai_bridge.dart';
 import 'data/spendpause_controller.dart';
+import 'domain/models.dart';
 import 'firebase_options.dart';
 import 'ui/home_shell.dart';
 import 'ui/onboarding_screen.dart';
+import 'ui/spend_launch.dart';
+import 'ui/spend_style.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  runApp(const SpendPauseApp.launch(load: _loadSpendPause));
+}
 
+Future<SpendPauseController> _loadSpendPause() async {
   // Initialize Firebase + App Check gracefully (local ledger continues to work offline).
   try {
     await Firebase.initializeApp(
@@ -37,38 +43,69 @@ Future<void> main() async {
     ai: NativeSpendPauseAiGateway(),
     sync: FirebaseSpendPauseSyncGateway(),
   );
-  await controller.load();
-  await controller.evaluateAndScheduleNotifications();
-
-  runApp(SpendPauseApp(controller: controller));
+  try {
+    await controller.load();
+    await controller.evaluateAndScheduleNotifications();
+    return controller;
+  } catch (_) {
+    await db.close();
+    rethrow;
+  }
 }
 
-class SpendPauseApp extends StatelessWidget {
-  const SpendPauseApp({super.key, required this.controller});
+class SpendPauseApp extends StatefulWidget {
+  const SpendPauseApp({super.key, required this.controller})
+    : assert(controller != null),
+      load = null;
 
-  final SpendPauseController controller;
+  const SpendPauseApp.launch({super.key, required this.load})
+    : assert(load != null),
+      controller = null;
+
+  final SpendPauseController? controller;
+  final Future<SpendPauseController> Function()? load;
+
+  @override
+  State<SpendPauseApp> createState() => _SpendPauseAppState();
+}
+
+class _SpendPauseAppState extends State<SpendPauseApp> {
+  SpendPauseController? _loadedController;
+
+  Future<SpendPauseController> _load() async {
+    final controller = await widget.load!();
+    if (mounted) setState(() => _loadedController = controller);
+    return controller;
+  }
+
+  Widget _content(SpendPauseController controller) => AnimatedBuilder(
+    animation: controller,
+    builder: (context, _) => controller.onboardingComplete
+        ? HomeShell(controller: controller)
+        : OnboardingScreen(controller: controller),
+  );
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'SpendPause',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0F766E),
-          brightness: Brightness.light,
-        ),
-      ),
-      home: AnimatedBuilder(
-        animation: controller,
-        builder: (context, _) {
-          if (!controller.onboardingComplete) {
-            return OnboardingScreen(controller: controller);
-          }
-          return HomeShell(controller: controller);
+    final appearanceController = widget.controller ?? _loadedController;
+    return ListenableBuilder(
+      listenable: Listenable.merge([appearanceController]),
+      builder: (context, child) => MaterialApp(
+        title: 'SpendPause',
+        debugShowCheckedModeBanner: false,
+        theme: spendTheme(Brightness.light),
+        darkTheme: spendTheme(Brightness.dark),
+        themeMode: switch (appearanceController?.appearance) {
+          SpendAppearance.light => ThemeMode.light,
+          SpendAppearance.dark => ThemeMode.dark,
+          _ => ThemeMode.system,
         },
+        home: child,
       ),
+      child: switch (widget.controller) {
+        final controller? => _content(controller),
+        null => SpendLaunch(load: _load, ready: _content),
+      },
     );
   }
 }

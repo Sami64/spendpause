@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/spendpause_controller.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
+import 'spend_style.dart';
 
 class BillsLimitsScreen extends StatelessWidget {
   const BillsLimitsScreen({super.key, required this.controller});
@@ -18,18 +19,21 @@ class BillsLimitsScreen extends StatelessWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Add upcoming bill'),
+          scrollable: true,
+          title: const Text('Add bill'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
                 controller: titleCtrl,
-                decoration: const InputDecoration(labelText: 'Bill name (e.g. ECG Prepaid)'),
+                decoration: const InputDecoration(labelText: 'Bill name'),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: amountCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: InputDecoration(
                   labelText: 'Amount (${controller.primaryCurrency})',
                 ),
@@ -38,18 +42,22 @@ class BillsLimitsScreen extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Due: ${dueDate.toLocal().toString().split(' ').first}'),
+                  Text(
+                    'Due ${MaterialLocalizations.of(ctx).formatShortMonthDay(dueDate.toLocal())}',
+                  ),
                   TextButton(
                     onPressed: () async {
                       final picked = await showDatePicker(
                         context: ctx,
                         initialDate: dueDate,
-                        firstDate: DateTime.now().subtract(const Duration(days: 30)),
+                        firstDate: DateTime.now().subtract(
+                          const Duration(days: 30),
+                        ),
                         lastDate: DateTime.now().add(const Duration(days: 365)),
                       );
                       if (picked != null) setModalState(() => dueDate = picked);
                     },
-                    child: const Text('Pick date'),
+                    child: const Text('Change date'),
                   ),
                 ],
               ),
@@ -100,22 +108,26 @@ class BillsLimitsScreen extends StatelessWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          title: Text('Mark "${bill.title}" paid'),
+          scrollable: true,
+          title: Text('Mark ${bill.title} as paid'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Records a confirmed ${Money.format(bill.amountMinor, currency: bill.currency)} debit and closes this obligation in one operation.',
+                '${Money.format(bill.amountMinor, currency: bill.currency)} due',
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
                 initialValue: accountId,
-                decoration: const InputDecoration(labelText: 'Pay from account'),
+                decoration: const InputDecoration(labelText: 'Paid from'),
                 items: controller.accounts
-                    .map((a) => DropdownMenuItem(value: a.id, child: Text(a.name)))
+                    .map(
+                      (a) => DropdownMenuItem(value: a.id, child: Text(a.name)),
+                    )
                     .toList(),
-                onChanged: (v) => setModalState(() => accountId = v ?? accountId),
+                onChanged: (v) =>
+                    setModalState(() => accountId = v ?? accountId),
               ),
             ],
           ),
@@ -129,7 +141,7 @@ class BillsLimitsScreen extends StatelessWidget {
                 await controller.markBillPaid(bill: bill, accountId: accountId);
                 if (ctx.mounted) Navigator.pop(ctx);
               },
-              child: const Text('Confirm paid'),
+              child: const Text('Mark as paid'),
             ),
           ],
         ),
@@ -146,7 +158,8 @@ class BillsLimitsScreen extends StatelessWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Add category limit'),
+          scrollable: true,
+          title: const Text('Add limit'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -155,10 +168,19 @@ class BillsLimitsScreen extends StatelessWidget {
                 decoration: const InputDecoration(labelText: 'Category'),
                 items: const [
                   DropdownMenuItem(value: 'Shopping', child: Text('Shopping')),
-                  DropdownMenuItem(value: 'Groceries', child: Text('Groceries')),
+                  DropdownMenuItem(
+                    value: 'Groceries',
+                    child: Text('Groceries'),
+                  ),
                   DropdownMenuItem(value: 'Dining', child: Text('Dining')),
-                  DropdownMenuItem(value: 'Transport', child: Text('Transport')),
-                  DropdownMenuItem(value: 'Entertainment', child: Text('Entertainment')),
+                  DropdownMenuItem(
+                    value: 'Transport',
+                    child: Text('Transport'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'Entertainment',
+                    child: Text('Entertainment'),
+                  ),
                   DropdownMenuItem(value: 'Health', child: Text('Health')),
                 ],
                 onChanged: (v) => setModalState(() => category = v ?? category),
@@ -166,17 +188,25 @@ class BillsLimitsScreen extends StatelessWidget {
               const SizedBox(height: 8),
               DropdownButtonFormField<BudgetPeriod>(
                 initialValue: period,
-                decoration: const InputDecoration(labelText: 'Period'),
+                decoration: const InputDecoration(labelText: 'Repeats'),
                 items: const [
-                  DropdownMenuItem(value: BudgetPeriod.monthly, child: Text('Monthly')),
-                  DropdownMenuItem(value: BudgetPeriod.weekly, child: Text('Weekly')),
+                  DropdownMenuItem(
+                    value: BudgetPeriod.monthly,
+                    child: Text('Monthly'),
+                  ),
+                  DropdownMenuItem(
+                    value: BudgetPeriod.weekly,
+                    child: Text('Weekly'),
+                  ),
                 ],
                 onChanged: (v) => setModalState(() => period = v ?? period),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: amountCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: InputDecoration(
                   labelText: 'Limit (${controller.primaryCurrency})',
                 ),
@@ -214,6 +244,132 @@ class BillsLimitsScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _showBudgetSettings(BuildContext context) =>
+      showModalBottomSheet<void>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        showDragHandle: true,
+        constraints: const BoxConstraints(maxWidth: 480),
+        builder: (context) => SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: AnimatedBuilder(
+              animation: controller,
+              builder: (context, _) {
+                final payday = controller.paydayDayOfMonth;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Budget settings',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 8),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.calendar_today_outlined),
+                      title: const Text('Payday'),
+                      subtitle: payday == null
+                          ? null
+                          : Text('Day $payday of each month'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => _editPayday(context),
+                    ),
+                    const Divider(),
+                    SwitchListTile(
+                      key: const Key('notifications_opt_in_switch'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Reminders'),
+                      subtitle: const Text(
+                        'Bills, spending limits, and paused purchases.',
+                      ),
+                      value: controller.notificationsOptIn,
+                      onChanged: (value) async {
+                        final enabled = await controller.setNotificationsOptIn(
+                          value,
+                        );
+                        if (value && !enabled && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Allow notifications in your phone’s settings to get reminders.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                    ),
+                    if (controller.notificationsOptIn)
+                      TextButton(
+                        key: const Key('send_test_notification_btn'),
+                        onPressed: () async {
+                          await controller.sendTestNotification();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Test reminder sent.'),
+                              ),
+                            );
+                          }
+                        },
+                        child: const Text('Send test reminder'),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+  Future<void> _editPayday(BuildContext context) async {
+    final previousDay = controller.paydayDayOfMonth;
+    var input = previousDay?.toString() ?? '';
+    await showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final day = int.tryParse(input.trim());
+          final valid = day != null && day >= 1 && day <= 31;
+          Future<void> save(int? day) async {
+            await controller.setPaydayDay(day);
+            if (context.mounted) Navigator.pop(context);
+          }
+
+          return AlertDialog(
+            scrollable: true,
+            title: const Text('Payday'),
+            content: TextFormField(
+              initialValue: input,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Day of the month (1–31)',
+              ),
+              onChanged: (value) => setDialogState(() => input = value),
+            ),
+            actions: [
+              if (previousDay != null)
+                TextButton(
+                  onPressed: () => save(null),
+                  child: const Text('Clear payday'),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: valid ? () => save(day) : null,
+                child: const Text('Save'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final currency = controller.primaryCurrency;
@@ -228,216 +384,122 @@ class BillsLimitsScreen extends StatelessWidget {
         .toList();
     final limitStatuses = controller.currentCategoryLimitStatuses();
 
+    final scheme = Theme.of(context).colorScheme;
+    final dates = MaterialLocalizations.of(context);
+    final remaining = projectedAfterBills ?? tracked;
+
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: spendPagePadding,
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Upcoming Bills',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.bold),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => _showAddBillDialog(context),
-                      icon: const Icon(Icons.add),
-                      label: const Text('Add bill'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (tracked != null) ...[
-                  Text('Tracked balance: ${Money.format(tracked, currency: currency)}'),
-                  Text(
-                    'Upcoming bills due: ${Money.format(upcomingTotal, currency: currency)}',
-                  ),
-                  Text(
-                    'Projected remaining after bills: ${Money.format(projectedAfterBills ?? tracked, currency: currency)}',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: (projectedAfterBills ?? 0) < 0
-                          ? Colors.red.shade700
-                          : Colors.teal.shade800,
-                    ),
-                  ),
-                  if (projectedAfterBills != null && projectedAfterBills < 0)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        'Shortfall warning: upcoming bills exceed tracked balance by ${Money.format(projectedAfterBills.abs(), currency: currency)}.',
-                        style: TextStyle(
-                          color: Colors.red.shade700,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                ],
-                const SizedBox(height: 8),
-                if (upcomingBills.isEmpty)
-                  const Text('No upcoming bills right now.')
-                else
-                  ...upcomingBills.map(
-                    (bill) => ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(bill.title),
-                      subtitle: Text(
-                        'Due ${bill.dueDate.toLocal().toString().split(' ').first} · ${Money.format(bill.amountMinor, currency: bill.currency)}',
-                      ),
-                      trailing: FilledButton(
-                        onPressed: () => _showPayBillDialog(context, bill),
-                        child: const Text('Mark paid'),
-                      ),
-                    ),
-                  ),
-                if (paidBills.isNotEmpty) ...[
-                  const Divider(),
-                  const Text(
-                    'Recently paid bills',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  ...paidBills.map(
-                    (bill) => ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.check_circle, color: Colors.teal),
-                      title: Text(bill.title),
-                      trailing: Text(
-                        Money.format(bill.amountMinor, currency: bill.currency),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Expanded(child: SpendPageTitle('Bills & limits')),
+            IconButton(
+              tooltip: 'Budget settings',
+              onPressed: () => _showBudgetSettings(context),
+              icon: const Icon(Icons.more_horiz_rounded),
             ),
+          ],
+        ),
+        SpendSummary(
+          label: remaining == null ? 'Upcoming bills' : 'After upcoming bills',
+          amount: Money.format(remaining ?? upcomingTotal, currency: currency),
+          detail: tracked == null
+              ? null
+              : '${Money.format(tracked, currency: currency)} tracked · ${Money.format(upcomingTotal, currency: currency)} due',
+          warning: remaining != null && remaining < 0,
+        ),
+        const SizedBox(height: 24),
+        SpendSectionLabel(
+          'Upcoming',
+          action: TextButton.icon(
+            onPressed: () => _showAddBillDialog(context),
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Add bill'),
           ),
         ),
-        const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Category Limits',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.bold),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => _showAddLimitDialog(context),
-                      icon: const Icon(Icons.add),
-                      label: const Text('Add limit'),
-                    ),
-                  ],
+        SpendGroup(
+          children: [
+            if (upcomingBills.isEmpty)
+              const ListTile(
+                leading: Icon(Icons.event_available_outlined),
+                title: Text('No upcoming bills'),
+              )
+            else
+              for (final bill in upcomingBills)
+                SpendActionRow(
+                  bill.title,
+                  Icons.event_note_outlined,
+                  detail:
+                      'Due ${dates.formatShortMonthDay(bill.dueDate.toLocal())} · ${Money.format(bill.amountMinor, currency: bill.currency)}',
+                  onTap: () => _showPayBillDialog(context, bill),
                 ),
-                const SizedBox(height: 8),
-                if (limitStatuses.isEmpty)
-                  const Text(
-                    'No category limits set yet. Add a weekly or monthly limit anytime.',
-                  )
-                else
-                  ...limitStatuses.map((s) {
-                    final ratio = (s.spentMinor / s.limit.limitMinor).clamp(0.0, 1.0);
-                    final rem = s.remainingMinor;
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                '${s.limit.category} (${s.limit.period.name})',
-                                style: const TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              Text(
-                                rem >= 0
-                                    ? '${Money.format(rem, currency: s.limit.currency)} remaining'
-                                    : '${Money.format(rem.abs(), currency: s.limit.currency)} over limit',
-                                style: TextStyle(
-                                  color: rem < 0
-                                      ? Colors.red.shade700
-                                      : Colors.teal.shade800,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          LinearProgressIndicator(
-                            value: ratio,
-                            color: rem < 0 ? Colors.red : Colors.teal,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${Money.format(s.spentMinor, currency: s.limit.currency)} of ${Money.format(s.limit.limitMinor, currency: s.limit.currency)} (${s.periodKey})',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                const Divider(),
-                SwitchListTile(
-                  key: const Key('notifications_opt_in_switch'),
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Opt-in threshold & bill reminders'),
-                  subtitle: const Text(
-                    'Receive local alerts at 80%/100% category limits, upcoming bills, and 24-hour pauses.',
+          ],
+        ),
+        if (paidBills.isNotEmpty) ...[
+          const SizedBox(height: 24),
+          const SpendSectionLabel('Paid'),
+          SpendGroup(
+            children: [
+              for (final bill in paidBills)
+                ListTile(
+                  leading: Icon(
+                    Icons.check_circle_outline,
+                    color: scheme.primary,
                   ),
-                  value: controller.notificationsOptIn,
-                  onChanged: (v) async {
-                    final enabled = await controller.setNotificationsOptIn(v);
-                    if (v && !enabled && context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Notification permission was declined. Enable notifications in device settings to receive reminders.',
-                          ),
-                        ),
-                      );
-                    }
-                  },
+                  title: Text(bill.title),
+                  subtitle: Text(
+                    Money.format(bill.amountMinor, currency: bill.currency),
+                  ),
                 ),
-                if (controller.notificationsOptIn) ...[
-                  const SizedBox(height: 4),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      key: const Key('send_test_notification_btn'),
-                      onPressed: () async {
-                        await controller.sendTestNotification();
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Test reminder notification sent.'),
-                            ),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.notifications_active_outlined, size: 18),
-                      label: const Text('Send test reminder'),
-                    ),
-                  ),
-                ],
-              ],
-            ),
+            ],
           ),
+        ],
+        const SizedBox(height: 24),
+        SpendSectionLabel(
+          'Category limits',
+          action: TextButton.icon(
+            onPressed: () => _showAddLimitDialog(context),
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Add limit'),
+          ),
+        ),
+        SpendGroup(
+          children: [
+            if (limitStatuses.isEmpty)
+              const ListTile(
+                leading: Icon(Icons.pie_chart_outline),
+                title: Text('No limits yet'),
+              )
+            else
+              for (final status in limitStatuses)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${status.limit.category} · ${status.limit.period == BudgetPeriod.weekly ? 'Weekly' : 'Monthly'}',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      LinearProgressIndicator(
+                        value: (status.spentMinor / status.limit.limitMinor)
+                            .clamp(0.0, 1.0),
+                        color: status.remainingMinor < 0
+                            ? scheme.error
+                            : scheme.primary,
+                      ),
+                      const SizedBox(height: 8),
+                      SpendNote(
+                        '${Money.format(status.spentMinor, currency: status.limit.currency)} of ${Money.format(status.limit.limitMinor, currency: status.limit.currency)}'
+                        ' · ${Money.format(status.remainingMinor.abs(), currency: status.limit.currency)} ${status.remainingMinor < 0 ? 'over' : 'left'}',
+                      ),
+                    ],
+                  ),
+                ),
+          ],
         ),
       ],
     );
