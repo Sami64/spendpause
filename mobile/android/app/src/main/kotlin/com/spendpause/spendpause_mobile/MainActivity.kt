@@ -1,8 +1,17 @@
 package com.spendpause.spendpause_mobile
 
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -15,11 +24,14 @@ import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
     private val channelName = "com.spendpause.app/ai_logic"
+    private val notifChannelName = "com.spendpause.app/notifications"
+    private val notifPermissionReqCode = 4091
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var aiAdapter: SpendPauseAiAdapter
 
     private var pendingSharedText: String? = null
     private var pendingSharedImagePath: String? = null
+    private var pendingPermissionResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -152,5 +164,106 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, notifChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "requestPermission" -> {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            SpendPauseNotificationReceiver.ensureChannel(applicationContext)
+                            result.success(true)
+                        } else if (ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.POST_NOTIFICATIONS,
+                            ) == PackageManager.PERMISSION_GRANTED
+                        ) {
+                            SpendPauseNotificationReceiver.ensureChannel(applicationContext)
+                            result.success(true)
+                        } else {
+                            pendingPermissionResult = result
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                notifPermissionReqCode,
+                            )
+                        }
+                    }
+
+                    "showNotification" -> {
+                        val id = call.argument<String>("id") ?: "spendpause"
+                        val title = call.argument<String>("title") ?: "SpendPause"
+                        val body = call.argument<String>("body") ?: ""
+                        SpendPauseNotificationReceiver.postNow(applicationContext, id, title, body)
+                        result.success(null)
+                    }
+
+                    "scheduleNotification" -> {
+                        val id = call.argument<String>("id") ?: "spendpause"
+                        val title = call.argument<String>("title") ?: "SpendPause"
+                        val body = call.argument<String>("body") ?: ""
+                        val triggerAt = call.argument<Number>("triggerAtMillis")?.toLong()
+                            ?: (System.currentTimeMillis() + 60_000L)
+                        val intent = Intent(this, SpendPauseNotificationReceiver::class.java).apply {
+                            putExtra("id", id)
+                            putExtra("title", title)
+                            putExtra("body", body)
+                        }
+                        val pending = PendingIntent.getBroadcast(
+                            this,
+                            id.hashCode(),
+                            intent,
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                        )
+                        val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+                        result.success(null)
+                    }
+
+                    "cancelNotification" -> {
+                        val id = call.argument<String>("id")
+                        if (!id.isNullOrBlank()) {
+                            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                            manager.cancel(id.hashCode())
+                            val intent = Intent(this, SpendPauseNotificationReceiver::class.java)
+                            val pending = PendingIntent.getBroadcast(
+                                this,
+                                id.hashCode(),
+                                intent,
+                                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+                            )
+                            if (pending != null) {
+                                val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                                alarmManager.cancel(pending)
+                            }
+                        }
+                        result.success(null)
+                    }
+
+                    "cancelAllNotifications" -> {
+                        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        manager.cancelAll()
+                        result.success(null)
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == notifPermissionReqCode) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                SpendPauseNotificationReceiver.ensureChannel(applicationContext)
+            }
+            pendingPermissionResult?.success(granted)
+            pendingPermissionResult = null
+        }
     }
 }

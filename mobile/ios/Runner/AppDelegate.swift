@@ -1,6 +1,7 @@
 import Flutter
 import ImageIO
 import UIKit
+import UserNotifications
 import Vision
 #if canImport(FirebaseCore)
 import FirebaseCore
@@ -361,6 +362,7 @@ final class SpendPauseAiAdapter {
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    UNUserNotificationCenter.current().delegate = self
     aiAdapter.configureAppCheckBeforeFirebase()
     #if canImport(FirebaseCore)
     if FirebaseApp.app() == nil,
@@ -440,5 +442,89 @@ final class SpendPauseAiAdapter {
         result(FlutterMethodNotImplemented)
       }
     }
+
+    let notifChannel = FlutterMethodChannel(
+      name: "com.spendpause.app/notifications",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    notifChannel.setMethodCallHandler { [weak self] call, result in
+      self?.handleNotificationCall(call: call, result: result)
+    }
+  }
+
+  private func handleNotificationCall(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let center = UNUserNotificationCenter.current()
+    let args = call.arguments as? [String: Any] ?? [:]
+
+    switch call.method {
+    case "requestPermission":
+      center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+        DispatchQueue.main.async {
+          result(granted)
+        }
+      }
+
+    case "showNotification":
+      let id = (args["id"] as? String) ?? UUID().uuidString
+      let title = (args["title"] as? String) ?? "SpendPause"
+      let body = (args["body"] as? String) ?? ""
+      enqueueLocalNotification(id: id, title: title, body: body, delaySeconds: 0.5, result: result)
+
+    case "scheduleNotification":
+      let id = (args["id"] as? String) ?? UUID().uuidString
+      let title = (args["title"] as? String) ?? "SpendPause"
+      let body = (args["body"] as? String) ?? ""
+      let millis = (args["triggerAtMillis"] as? NSNumber)?.doubleValue ?? 0
+      let delaySeconds = max(1.0, (millis / 1000.0) - Date().timeIntervalSince1970)
+      enqueueLocalNotification(id: id, title: title, body: body, delaySeconds: delaySeconds, result: result)
+
+    case "cancelNotification":
+      if let id = args["id"] as? String, !id.isEmpty {
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+        center.removeDeliveredNotifications(withIdentifiers: [id])
+      }
+      result(nil)
+
+    case "cancelAllNotifications":
+      center.removeAllPendingNotificationRequests()
+      center.removeAllDeliveredNotifications()
+      result(nil)
+
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func enqueueLocalNotification(
+    id: String,
+    title: String,
+    body: String,
+    delaySeconds: TimeInterval,
+    result: @escaping FlutterResult
+  ) {
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = body
+    content.sound = .default
+
+    let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delaySeconds, repeats: false)
+    let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
+    UNUserNotificationCenter.current().add(request) { error in
+      DispatchQueue.main.async {
+        if let error {
+          result(FlutterError(code: "NOTIF_ERROR", message: error.localizedDescription, details: nil))
+        } else {
+          result(nil)
+        }
+      }
+    }
+  }
+
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    completionHandler([.banner, .sound, .list])
   }
 }

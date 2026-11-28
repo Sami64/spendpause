@@ -2,20 +2,24 @@ import 'package:flutter/foundation.dart';
 
 import '../domain/ledger_engine.dart';
 import '../domain/models.dart';
+import '../domain/money.dart';
 import 'firebase_sync_service.dart';
 import 'local_database.dart';
 import 'native_ai_bridge.dart';
+import 'notification_service.dart';
 
 class SpendPauseController extends ChangeNotifier {
   SpendPauseController({
     required this.db,
     required this.ai,
     required this.sync,
-  });
+    SpendPauseNotificationGateway? notifications,
+  }) : notifications = notifications ?? MethodChannelNotificationGateway();
 
   final SpendPauseLocalDatabase db;
   final SpendPauseAiGateway ai;
   final SpendPauseSyncGateway sync;
+  final SpendPauseNotificationGateway notifications;
 
   bool onboardingComplete = false;
   bool sharingEnabled = false;
@@ -169,6 +173,7 @@ class SpendPauseController extends ChangeNotifier {
   Future<void> saveTransaction(TransactionRecord tx) async {
     await db.upsertTransaction(tx);
     await load();
+    await evaluateAndScheduleNotifications();
     await maybeSyncBudgetSummary();
   }
 
@@ -255,6 +260,7 @@ class SpendPauseController extends ChangeNotifier {
       transaction: tx,
     );
     await load();
+    await evaluateAndScheduleNotifications();
     await maybeSyncBudgetSummary();
     return confirmed;
   }
@@ -327,6 +333,7 @@ class SpendPauseController extends ChangeNotifier {
 
     await db.upsertPausedItem(item);
     await load();
+    await evaluateAndScheduleNotifications();
     if (sync.isSignedIn) {
       try {
         await sync.pushPausedItem(item);
@@ -367,6 +374,7 @@ class SpendPauseController extends ChangeNotifier {
     }
 
     await load();
+    await evaluateAndScheduleNotifications();
     if (sync.isSignedIn) {
       try {
         await sync.pushPausedItem(updated);
@@ -395,6 +403,7 @@ class SpendPauseController extends ChangeNotifier {
   Future<void> saveBill(BillObligation bill) async {
     await db.upsertObligation(bill);
     await load();
+    await evaluateAndScheduleNotifications();
     await maybeSyncBudgetSummary();
   }
 
@@ -417,12 +426,14 @@ class SpendPauseController extends ChangeNotifier {
     );
     await db.markObligationPaidAtomically(bill: bill, paymentTx: tx);
     await load();
+    await evaluateAndScheduleNotifications();
     await maybeSyncBudgetSummary();
   }
 
   Future<void> saveCategoryLimit(CategoryLimit limit) async {
     await db.upsertCategoryLimit(limit);
     await load();
+    await evaluateAndScheduleNotifications();
     await maybeSyncBudgetSummary();
   }
 
@@ -440,10 +451,129 @@ class SpendPauseController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setNotificationsOptIn(bool value) async {
-    notificationsOptIn = value;
-    await db.setSetting('notifications_opt_in', value.toString());
+  Future<bool> setNotificationsOptIn(bool value) async {
+    if (value) {
+      final granted = await notifications.requestPermission();
+      if (!granted) {
+        notificationsOptIn = false;
+        await db.setSetting('notifications_opt_in', 'false');
+        notifyListeners();
+        return false;
+      }
+      notificationsOptIn = true;
+      await db.setSetting('notifications_opt_in', 'true');
+      notifyListeners();
+      await evaluateAndScheduleNotifications();
+      return true;
+    }
+
+    notificationsOptIn = false;
+    await db.setSetting('notifications_opt_in', 'false');
+    await notifications.cancelAll();
     notifyListeners();
+    return false;
+  }
+
+  Future<void> sendTestNotification() async {
+    await notifications.showImmediate(
+      id: 'test_${DateTime.now().millisecondsSinceEpoch}',
+      title: 'SpendPause reminders active',
+      body: 'You will be alerted at 80%/100% category limits, upcoming bills, and 24-hour pauses.',
+    );
+  }
+
+  /// Evaluates category limit thresholds, upcoming bill reminders, and paused-item
+  /// check-ins when opt-in notifications are enabled.
+  Future<void> evaluateAndScheduleNotifications([DateTime? nowOverride]) async {
+    if (!notificationsOptIn) return;
+    final now = nowOverride ?? DateTime.now();
+
+    for (final status in currentCategoryLimitStatuses(now)) {
+      if (status.limit.limitMinor <= 0) continue;
+      if (status.spentMinor > status.limit.limitMinor) {
+        final key = 'notif_sent_lim_${status.limit.id}_${status.periodKey}_over';
+        if ((await db.getSetting(key)) != 'true') {
+          final overMinor = status.spentMinor - status.limit.limitMinor;
+          await notifications.showImmediate(
+            id: 'lim_over_${status.limit.id}_${status.periodKey}',
+            title: '${status.limit.category} limit exceeded',
+            body:
+                'Spent ${Money.format(status.spentMinor, currency: status.limit.currency)} of ${Money.format(status.limit.limitMinor, currency: status.limit.currency)} (${Money.format(overMinor, currency: status.limit.currency)} over).',
+          );
+          await db.setSetting(key, 'true');
+        }
+      } else if (status.spentMinor * 100 >= status.limit.limitMinor * 80) {
+        final key = 'notif_sent_lim_${status.limit.id}_${status.periodKey}_80';
+        if ((await db.getSetting(key)) != 'true') {
+          await notifications.showImmediate(
+            id: 'lim_80_${status.limit.id}_${status.periodKey}',
+            title: 'Approaching ${status.limit.category} limit',
+            body:
+                '${Money.format(status.spentMinor, currency: status.limit.currency)} spent of ${Money.format(status.limit.limitMinor, currency: status.limit.currency)} (${Money.format(status.remainingMinor, currency: status.limit.currency)} remaining).',
+          );
+          await db.setSetting(key, 'true');
+        }
+      }
+    }
+
+    final todayKey = '${now.year}-${now.month}-${now.day}';
+    for (final bill in obligations) {
+      final eveId = 'bill_${bill.id}_eve';
+      final dueId = 'bill_${bill.id}_due';
+      if (bill.status == ObligationStatus.paid) {
+        await notifications.cancel(eveId);
+        await notifications.cancel(dueId);
+        continue;
+      }
+
+      final dueMorning = DateTime(bill.dueDate.year, bill.dueDate.month, bill.dueDate.day, 9, 0);
+      final eveMorning = dueMorning.subtract(const Duration(days: 1));
+      final formattedAmount = Money.format(bill.amountMinor, currency: bill.currency);
+
+      if (eveMorning.isAfter(now)) {
+        await notifications.scheduleAt(
+          id: eveId,
+          title: 'Bill due tomorrow: ${bill.title}',
+          body: '$formattedAmount is due tomorrow.',
+          scheduledAt: eveMorning,
+        );
+      }
+      if (dueMorning.isAfter(now)) {
+        await notifications.scheduleAt(
+          id: dueId,
+          title: 'Bill due today: ${bill.title}',
+          body: '$formattedAmount is due today.',
+          scheduledAt: dueMorning,
+        );
+      }
+      if (bill.dueDate.difference(now) <= const Duration(hours: 48)) {
+        final dueKey = 'notif_sent_bill_${bill.id}_$todayKey';
+        if ((await db.getSetting(dueKey)) != 'true') {
+          final dueStr = bill.dueDate.toLocal().toString().split(' ').first;
+          await notifications.showImmediate(
+            id: 'bill_soon_${bill.id}_$todayKey',
+            title: 'Upcoming bill: ${bill.title}',
+            body: '$formattedAmount due $dueStr.',
+          );
+          await db.setSetting(dueKey, 'true');
+        }
+      }
+    }
+
+    for (final item in pausedItems) {
+      final pauseId = 'pause_${item.id}';
+      if (item.status == PausedItemStatus.waiting && item.remindAt.isAfter(now)) {
+        await notifications.scheduleAt(
+          id: pauseId,
+          title: '24-hour pause check: ${item.title}',
+          body:
+              'Still want ${item.title} (${Money.format(item.amountMinor, currency: item.currency)}) at ${item.merchant}?',
+          scheduledAt: item.remindAt,
+        );
+      } else if (item.status != PausedItemStatus.waiting) {
+        await notifications.cancel(pauseId);
+      }
+    }
   }
 
   Future<void> setEmailImportConnection({

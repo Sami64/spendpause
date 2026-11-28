@@ -38,6 +38,7 @@ Future<void> main() async {
     sync: FirebaseSpendPauseSyncGateway(),
   );
   await controller.load();
+  await controller.evaluateAndScheduleNotifications();
 
   runApp(SpendPauseApp(controller: controller));
 }

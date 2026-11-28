@@ -394,14 +394,47 @@ class BillsLimitsScreen extends StatelessWidget {
                   }),
                 const Divider(),
                 SwitchListTile(
+                  key: const Key('notifications_opt_in_switch'),
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Opt-in threshold & bill reminders'),
                   subtitle: const Text(
-                    'Receive local alerts when approaching category limits or bill due dates.',
+                    'Receive local alerts at 80%/100% category limits, upcoming bills, and 24-hour pauses.',
                   ),
                   value: controller.notificationsOptIn,
-                  onChanged: (v) => controller.setNotificationsOptIn(v),
+                  onChanged: (v) async {
+                    final enabled = await controller.setNotificationsOptIn(v);
+                    if (v && !enabled && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Notification permission was declined. Enable notifications in device settings to receive reminders.',
+                          ),
+                        ),
+                      );
+                    }
+                  },
                 ),
+                if (controller.notificationsOptIn) ...[
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: const Key('send_test_notification_btn'),
+                      onPressed: () async {
+                        await controller.sendTestNotification();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Test reminder notification sent.'),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.notifications_active_outlined, size: 18),
+                      label: const Text('Send test reminder'),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
