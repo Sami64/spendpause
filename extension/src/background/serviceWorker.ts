@@ -5,7 +5,10 @@ import {
   verifyAppCheckToken,
 } from '../ai/hybridAiService';
 import { calculateBudgetImpact } from '../core/budgetMath';
+import { normalizeCurrencyCode } from '../core/money';
 import { ONBOARDING_COMPLETE_KEY } from '../core/onboarding';
+import { needsSearchProduct } from '../core/priceSearch';
+import { sanitizeCheckoutItems } from '../core/sanitizer';
 import type { PausedPurchaseItem } from '../core/types';
 import {
   getCachedBudgetSummary,
@@ -146,6 +149,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 checkedAt: new Date().toISOString(),
                 parsed,
                 impact,
+                items: sanitizeCheckoutItems(message.items),
               },
             });
           }
@@ -223,24 +227,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case 'FIND_CHEAPER_OPTION': {
+          if (sender.tab?.windowId !== undefined) {
+            void chrome.sidePanel.open({ windowId: sender.tab.windowId }).catch(() => {});
+          }
+          const items = sanitizeCheckoutItems(message.items);
+          const item = items[0];
+          const productTitle = item?.title ?? String(message.productTitle || '');
+          const currency = item?.currency ?? normalizeCurrencyCode(String(message.currency || 'GHS'));
+          const amountMinor = item ? item.amountMinor : typeof message.amountMinor === 'number' ? message.amountMinor : null;
+          if (items.length > 1 || needsSearchProduct(productTitle)) {
+            await chrome.storage.local.set({ spendpause_price_search_draft: { currency, amountMinor, items } });
+            sendResponse({ ok: true, needsProduct: true, chooseItem: items.length > 1 });
+            return;
+          }
+          await chrome.storage.local.remove('spendpause_price_search_draft');
           const searchResult = await findCheaperOptionsWithSearch({
-            productTitle: String(message.productTitle || ''),
-            currency: String(message.currency || 'GHS'),
-            currentAmountMinor: Math.max(
-              0,
-              Math.round(Number(message.amountMinor) || 0)
-            ),
+            productTitle,
+            currency,
+            currentAmountMinor: amountMinor,
           });
           await chrome.storage.local.set({
             spendpause_last_search_result: searchResult,
           });
-          if (sender.tab?.windowId !== undefined) {
-            try {
-              await chrome.sidePanel.open({ windowId: sender.tab.windowId });
-            } catch {
-              // Opening sidePanel may require direct user gesture
-            }
-          }
           sendResponse({ ok: true, searchResult });
           return;
         }

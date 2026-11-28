@@ -1,11 +1,12 @@
 import { parseCurrencyAmountToMinor } from './money';
-import { sanitizeCheckoutPayload } from './sanitizer';
-import type { SanitizedCheckoutPayload } from './types';
+import { sanitizeCheckoutItems, sanitizeCheckoutPayload } from './sanitizer';
+import type { CheckoutLineItem, SanitizedCheckoutPayload } from './types';
 
 export interface DetectedCheckout {
   isCheckout: boolean;
   fingerprint: string;
   payload: SanitizedCheckoutPayload;
+  items: CheckoutLineItem[];
   needsManualTotal: boolean;
   hasExplicitAnchor: boolean;
   anchorElement: HTMLElement | null;
@@ -19,7 +20,7 @@ const PAYMENT_CONTAINER_RE = /(?:card-number|credit-card|payment-form|cvv|cvc|ca
 const PLACE_ORDER_RE =
   /\b(place\s+(?:your\s+)?order(?:\s+in\s+[a-z]{3})?|complete\s+(?:your\s+)?(?:purchase|order)|pay\s+now|confirm\s+(?:and\s+pay|order)|proceed\s+to\s+pay|buy\s+now\s+with)\b/i;
 
-const CURRENCY_VALUE_RE = /(?:GH[₵¢]|GHS|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?/i;
+const CURRENCY_VALUE_RE = /(?:GH[₵¢]|GH[SC]|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?/i;
 
 function isElementVisible(el: HTMLElement): boolean {
   if (typeof el.getClientRects === 'function') {
@@ -45,6 +46,20 @@ function isSafeSummaryContainer(el: HTMLElement): boolean {
 function hasCurrencyText(el: HTMLElement): boolean {
   const txt = el.innerText || el.textContent || '';
   return CURRENCY_VALUE_RE.test(txt);
+}
+
+function findCheckoutItems(doc: Document, summary: HTMLElement, isJumia: boolean, currency: string): CheckoutLineItem[] {
+  const rows = isJumia
+    ? doc.querySelectorAll<HTMLElement>('.crs-w._shp .crs > .itm')
+    : summary.querySelectorAll<HTMLElement>('[data-checkout-item], [data-order-item], .order-item, .line-item');
+  return sanitizeCheckoutItems(Array.from(rows).filter(isElementVisible).map((row) => {
+    const label = row.querySelector<HTMLElement>(isJumia ? 'p.-elli2' : '[data-item-title], .order-item-title, .line-item-title');
+    const price = row.querySelector<HTMLElement>(isJumia ? 'p.-ptxs.-gy5' : '[data-item-price], .order-item-price, .line-item-price');
+    const image = isJumia ? row.querySelector<HTMLImageElement>('img[alt]') : null;
+    const title = (label && isElementVisible(label) && label.textContent?.trim()) || image?.alt || '';
+    const amount = price ? parseCurrencyAmountToMinor(price.textContent ?? '', currency) : null;
+    return { title, currency: amount?.currency ?? currency, amountMinor: amount?.amountMinor ?? null };
+  }));
 }
 
 function findOrderSummaryElement(doc: Document): {
@@ -239,7 +254,6 @@ export function detectCheckoutFromDocument(
     doc.querySelector(
       '[data-item-title], .order-item-title, .line-item-title, .asin-title, [data-testid="item-title"], .item-row .a-text-bold, [data-csa-c-slot-id*="item"] .a-text-bold, .product__description__name'
     );
-  const productTitle = productEl?.textContent?.trim() || `${merchantName} Checkout Order`;
 
   const summaryRawText = summaryRoot.innerText || summaryRoot.textContent || '';
   const bodyRawText = doc.body ? doc.body.innerText || doc.body.textContent || '' : '';
@@ -324,6 +338,10 @@ export function detectCheckoutFromDocument(
     shippingParsed?.currency ??
     defaultCurrency;
 
+  const items = findCheckoutItems(doc, summaryRoot, hostName === 'jumia.com.gh', currency);
+  const productTitle = items.length > 1 ? `${merchantName} Checkout Order`
+    : items[0]?.title || productEl?.textContent?.trim() || `${merchantName} Checkout Order`;
+
   const summaryLines = [
     `Order Summary`,
     `${productTitle}`,
@@ -356,12 +374,14 @@ export function detectCheckoutFromDocument(
     payload.shippingMinor ?? 'na',
     payload.discountMinor ?? 'na',
     payload.totalMinor ?? 'ambiguous',
+    JSON.stringify(items),
   ].join('|');
 
   return {
     isCheckout: true,
     fingerprint,
     payload,
+    items,
     needsManualTotal: payload.totalMinor === null,
     hasExplicitAnchor,
     anchorElement: hasExplicitAnchor ? summaryCandidate : null,

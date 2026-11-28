@@ -1,3 +1,4 @@
+import { normalizeCurrencyCode } from './money';
 import type {
   BudgetImpactProjection,
   BudgetSummarySync,
@@ -20,7 +21,7 @@ export function calculateBudgetImpact(params: {
     nowMs = Date.now(),
   } = params;
 
-  const currency = purchaseCurrency.toUpperCase();
+  const currency = normalizeCurrencyCode(purchaseCurrency);
 
   if (!summary) {
     return {
@@ -63,8 +64,8 @@ export function calculateBudgetImpact(params: {
     ? 'Budget snapshot is older than 24 hours. Open SpendPause mobile to refresh.'
     : null;
 
-  const currencyMismatch =
-    summary.currency.toUpperCase() !== currency;
+  const summaryCurrency = normalizeCurrencyCode(summary.currency);
+  const currencyMismatch = summaryCurrency !== currency;
 
   if (currencyMismatch) {
     return {
@@ -73,7 +74,7 @@ export function calculateBudgetImpact(params: {
       hasBudgetSummary: true,
       sharingRevoked: false,
       isStale,
-      staleReason: `Checkout is in ${currency} while your synced summary is in ${summary.currency.toUpperCase()}. Shown separately.`,
+      staleReason: `Checkout uses ${currency}. Your budget uses ${summaryCurrency}.`,
       lastUpdatedAt: summary.updatedAt,
       currencyMismatch: true,
       currentTrackedMinor: summary.trackedBalanceMinor,

@@ -1,4 +1,5 @@
-import type { SanitizedCheckoutPayload } from './types';
+import { normalizeCurrencyCode } from './money';
+import type { CheckoutLineItem, SanitizedCheckoutPayload } from './types';
 
 const EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const PHONE_RE = /(?:\+?\d[\d\s\-()]{7,}\d)/g;
@@ -29,6 +30,16 @@ function sanitizeOptionalMinor(value: unknown): number | null {
   return rounded >= 0 ? rounded : null;
 }
 
+export function sanitizeCheckoutItems(value: unknown): CheckoutLineItem[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (typeof item?.title !== 'string' || typeof item.currency !== 'string' || !/^[a-z]{3}$/i.test(item.currency.trim())) return [];
+    const title = redactSensitiveText(item.title, 160);
+    if (!title) return [];
+    return [{ title, currency: normalizeCurrencyCode(item.currency), amountMinor: sanitizeOptionalMinor(item.amountMinor) }];
+  });
+}
+
 /**
  * Strictly applies the SpendPause cloud-eligible allowlist.
  * Only product/merchant/price summary fields pass through.
@@ -40,7 +51,7 @@ export function sanitizeCheckoutPayload(
 ): SanitizedCheckoutPayload {
   const rawCurrency =
     typeof raw.currency === 'string' && /^[A-Z]{3}$/i.test(raw.currency.trim())
-      ? raw.currency.trim().toUpperCase()
+      ? normalizeCurrencyCode(raw.currency)
       : 'GHS';
 
   const merchantName = redactSensitiveText(

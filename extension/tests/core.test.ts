@@ -3,15 +3,15 @@ import { formatMinorUnits, parseCurrencyAmountToMinor } from '../src/core/money'
 import { sanitizeCheckoutPayload } from '../src/core/sanitizer';
 import { calculateBudgetImpact } from '../src/core/budgetMath';
 import { extractLabeledAmountFromText } from '../src/core/checkoutDetector';
+import { needsSearchProduct, parsePriceSearchText } from '../src/core/priceSearch';
 import type { BudgetSummarySync } from '../src/core/types';
 
 describe('Money minor units & formatting', () => {
   it('formats GHS amounts cleanly without trailing .00', () => {
-    expect(formatMinorUnits(70000, 'GHS')).toBe('GH₵700');
-    expect(formatMinorUnits(62000, 'GHS')).toBe('GH₵620');
-    expect(formatMinorUnits(52000, 'GHS')).toBe('GH₵520');
-    expect(formatMinorUnits(10050, 'GHS')).toBe('GH₵100.50');
-    expect(formatMinorUnits(-3000, 'GHS')).toBe('-GH₵30');
+    expect(formatMinorUnits(70000, 'GHS')).toBe('GH₵\u00a0700');
+    expect(formatMinorUnits(12500, 'GHC')).toBe('GH₵\u00a0125');
+    expect(formatMinorUnits(10050, 'GHS')).toBe('GH₵\u00a0100.50');
+    expect(formatMinorUnits(-3000, 'GHS')).toBe('-GH₵\u00a030');
   });
 
   it('parses valid currency totals and rejects ambiguous ranges', () => {
@@ -23,9 +23,41 @@ describe('Money minor units & formatting', () => {
       amountMinor: 8000,
       currency: 'GHS',
     });
+    expect(parseCurrencyAmountToMinor('GHC125', 'USD')).toEqual({ amountMinor: 12500, currency: 'GHS' });
+    expect(extractLabeledAmountFromText('Order total\nGHC 125', /^Order total/i)).toBe('Order total GHC 125');
     expect(
       parseCurrencyAmountToMinor('Estimated GH₵120 - GH₵145 (calculated later)')
     ).toBeNull();
+  });
+});
+
+describe('Price search', () => {
+  it('asks for a product when checkout only provides a generic title', () => {
+    expect(needsSearchProduct('Jumia Ghana Checkout Order')).toBe(true);
+    expect(needsSearchProduct('Studio Lite earbuds')).toBe(false);
+  });
+
+  it('reads new offer headings and previously saved bullet lists', () => {
+    const text = '### Store A — earbuds\nPrice: GHC 99\nNote: Delivery extra.\n' +
+      '* **Store B**\n  * **Typical price:** GHS 105\n  * **Why it saves money:** Store pickup.';
+    expect(parsePriceSearchText(text)).toEqual([
+      { kind: 'offer', title: 'Store A — earbuds', price: 'GH₵\u00a099', note: 'Delivery extra.' },
+      { kind: 'offer', title: 'Store B', price: 'GH₵\u00a0105', note: 'Store pickup.' },
+    ]);
+  });
+
+  it('ties a listing link to the cited offer only', () => {
+    const summary = '### Shop A — router\nPrice: GHS 95\nNote: Pickup available.\n\n' +
+      '### Shop B — router\nPrice: GHS 110\nNote: Delivery included.';
+    const blocks = parsePriceSearchText(summary, [
+      { text: 'Price: GHS 110', source: { title: 'Shop B', uri: 'https://shop-b.example/router' } },
+      { text: 'Price: GHS 95', source: { title: 'Shop A', uri: 'https://shop-a.example/router' } },
+      { text: 'Note: Delivery included.', source: { title: 'Unexpected', uri: 'javascript:alert(1)' } },
+    ]);
+    expect(blocks).toMatchObject([
+      { title: 'Shop A — router', listingUrl: 'https://shop-a.example/router' },
+      { title: 'Shop B — router', listingUrl: 'https://shop-b.example/router' },
+    ]);
   });
 });
 
@@ -92,13 +124,14 @@ describe('Budget impact calculations (SpendPause timeline)', () => {
     const impact = calculateBudgetImpact({
       summary: baseSummary,
       purchaseAmountMinor: 10000,
-      purchaseCurrency: 'GHS',
+      purchaseCurrency: 'GHC',
       suggestedCategory: 'Shopping',
       nowMs: Date.parse('2026-11-21T20:30:00.000Z'),
     });
 
     expect(impact.hasBudgetSummary).toBe(true);
     expect(impact.isStale).toBe(false);
+    expect(impact.currencyMismatch).toBe(false);
     expect(impact.projectedAfterPurchaseMinor).toBe(52000);
     expect(impact.matchedCategory?.remainingBeforeMinor).toBe(3000);
     expect(impact.matchedCategory?.overLimitByMinor).toBe(7000);

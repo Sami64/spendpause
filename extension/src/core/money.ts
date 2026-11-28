@@ -1,5 +1,5 @@
 const CURRENCY_SYMBOLS: Record<string, string> = {
-  GHS: 'GH₵',
+  GHS: 'GH₵\u00a0',
   USD: '$',
   EUR: '€',
   GBP: '£',
@@ -7,8 +7,13 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   KES: 'KSh ',
 };
 
+export function normalizeCurrencyCode(currency: string): string {
+  const code = currency.trim().toUpperCase();
+  return code === 'GHC' ? 'GHS' : code;
+}
+
 export function formatMinorUnits(amountMinor: number, currency = 'GHS'): string {
-  const code = currency.toUpperCase();
+  const code = normalizeCurrencyCode(currency);
   const symbol = CURRENCY_SYMBOLS[code] ?? `${code} `;
   const negative = amountMinor < 0;
   const absMinor = Math.abs(Math.round(amountMinor));
@@ -26,8 +31,8 @@ export function parseCurrencyAmountToMinor(
   const cleaned = rawText.trim();
   if (!cleaned) return null;
 
-  let currency = fallbackCurrency.toUpperCase();
-  if (/GH[₵¢]|GHS|cedi/i.test(cleaned)) {
+  let currency = normalizeCurrencyCode(fallbackCurrency);
+  if (/GH[₵¢]|\bGH[SC](?![a-z])|cedi/i.test(cleaned)) {
     currency = 'GHS';
   } else if (/USD|\$/i.test(cleaned)) {
     currency = 'USD';
@@ -38,7 +43,7 @@ export function parseCurrencyAmountToMinor(
   }
 
   // Reject explicit ranges like "GH₵120 - GH₵145" as ambiguous
-  if (/\d[\d,.]*\s*[-–—to]+\s*(?:GH[₵¢]|GHS|\$|€|£)?\s*\d/i.test(cleaned)) {
+  if (/\d[\d,.]*\s*[-–—to]+\s*(?:GH[₵¢]|GH[SC]|\$|€|£)?\s*\d/i.test(cleaned)) {
     return null;
   }
 

@@ -7,10 +7,12 @@ import {
 } from '../ai/hybridAiService';
 import { calculateBudgetImpact } from '../core/budgetMath';
 import { ONBOARDING_COMPLETE_KEY } from '../core/onboarding';
-import { formatMinorUnits, parseCurrencyAmountToMinor } from '../core/money';
+import { formatMinorUnits, normalizeCurrencyCode, parseCurrencyAmountToMinor } from '../core/money';
+import { needsSearchProduct, parsePriceSearchText, searchSourceUrl, type PriceSearchDraft } from '../core/priceSearch';
 import type {
   BudgetImpactProjection,
   BudgetSummarySync,
+  CheckoutLineItem,
   OnlineAlternativesResult,
   ParsedPurchaseCheck,
   PausedPurchaseItem,
@@ -61,6 +63,7 @@ interface LiveCheckoutSnapshot {
   checkedAt: string;
   parsed: ParsedPurchaseCheck;
   impact: BudgetImpactProjection | null;
+  items?: CheckoutLineItem[];
 }
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -205,7 +208,7 @@ async function renderBudgetSummary(): Promise<void> {
 
   const amount = summary.trackedBalanceMinor === null
     ? null
-    : formatMinorUnits(summary.trackedBalanceMinor, summary.currency).replace('GH₵', 'GH₵\u00a0');
+    : formatMinorUnits(summary.trackedBalanceMinor, summary.currency);
   const afterBills = summary.upcomingBillsTotalMinor > 0 && summary.projectedAfterBillsMinor !== null
     ? formatMinorUnits(summary.projectedAfterBillsMinor, summary.currency)
     : null;
@@ -245,6 +248,7 @@ async function renderLiveCheckoutCard(): Promise<void> {
   const tab = await getActiveTab();
   if (refresh !== checkoutRefresh) return;
   const label = byId('active-store-label');
+  const storeName = byId('active-store-name');
   const body = byId('live-checkout-body');
   const source = byId('live-source-pill');
   const enable = byId<HTMLButtonElement>('btn-enable-store');
@@ -257,7 +261,9 @@ async function renderLiveCheckoutCard(): Promise<void> {
   if (!origin) {
     allowStoreOrigin = null;
     label.textContent = 'Open a store’s checkout to check the total here.';
-    enable.classList.add('hidden');
+    label.hidden = false;
+    storeName.hidden = true;
+    enable.hidden = true;
     storeControls.classList.add('hidden');
     body.classList.add('hidden');
     source.classList.add('hidden');
@@ -273,40 +279,41 @@ async function renderLiveCheckoutCard(): Promise<void> {
   if (refresh !== checkoutRefresh) return;
   const allowed = enabled && hasPermission;
   allowStoreOrigin = allowed ? null : origin;
-  enable.classList.toggle('hidden', allowed);
+  enable.hidden = allowed;
   storeControls.classList.toggle('hidden', !allowed);
   byId('btn-check-now').classList.toggle('hidden', !allowed);
   byId('btn-disable-store').classList.toggle('hidden', !allowed);
   const live = stored.spendpause_live_checkout as LiveCheckoutSnapshot | undefined;
   const hasResult = allowed && live?.tabId === tab?.id && live?.url === tab?.url;
 
-  label.textContent = allowed
-    ? (hasResult ? page!.hostname : `${page!.hostname} · Looking for a checkout total`)
-    : `Allow SpendPause to check totals on ${page!.hostname}.`;
+  storeName.textContent = page!.hostname.replace(/^www\./, '');
+  storeName.hidden = false;
+  label.textContent = allowed ? 'Looking for a checkout total…' : 'Let SpendPause read your checkout total.';
+  label.hidden = hasResult;
   body.classList.toggle('hidden', !hasResult);
   source.classList.toggle('hidden', !hasResult);
   if (!hasResult || !live) return;
 
-  const parsed = live.parsed;
+  const parsed = { ...live.parsed, currency: normalizeCurrencyCode(live.parsed.currency) };
   const impact = parsed.amountMinor === null ? null : calculateBudgetImpact({
     summary, purchaseAmountMinor: parsed.amountMinor,
     purchaseCurrency: parsed.currency, suggestedCategory: parsed.suggestedCategory,
   });
   source.textContent = parsed.sourceLabel;
-  const signature = JSON.stringify([tab?.id, live.url, parsed, summary]);
+  const items = live.items ?? [];
+  const signature = JSON.stringify([tab?.id, live.url, parsed, summary, items]);
   if (renderedCheckout === signature) return;
   renderedCheckout = signature;
 
   const needsTotal = parsed.needsManualTotal || parsed.amountMinor === null;
   const total = parsed.amountMinor === null ? '' : formatMinorUnits(parsed.amountMinor, parsed.currency);
-  const projected = impact?.projectedAfterPurchaseMinor;
-  const hasProjection = !needsTotal && projected != null;
-  const metric = hasProjection ? formatMinorUnits(projected, impact!.currency) : total;
+  const remaining = impact?.projectedAfterPurchaseMinor;
+  const remainingBalance = impact && remaining != null ? formatMinorUnits(remaining, impact.currency) : '';
   const category = impact?.matchedCategory;
   const note = impact?.hasBudgetSummary ? impact.staleReason : null;
 
   body.innerHTML = `
-    <p><strong>${escapeHtml(parsed.productTitle)}</strong></p>
+    ${needsSearchProduct(parsed.productTitle) ? '' : `<p><strong>${escapeHtml(parsed.productTitle)}</strong></p>`}
     ${needsTotal ? `
       <form id="live-total-form" class="field-group" aria-label="Enter checkout total">
         <label for="live-total">Checkout total</label>
@@ -314,18 +321,18 @@ async function renderLiveCheckoutCard(): Promise<void> {
         <button type="submit" class="btn primary">Check total</button>
       </form>` : `
       <div>
-        <p class="metric-label">${hasProjection ? 'After purchase' : 'Checkout total'}</p>
-        <p class="big-amount checkout-amount${hasProjection && projected < 0 ? ' danger' : ''}">${escapeHtml(metric)}</p>
-        ${hasProjection ? `<p class="muted">Order total ${escapeHtml(total)}</p>` : ''}
+        <p class="metric-label">Checkout total</p>
+        <p class="big-amount checkout-amount">${escapeHtml(total)}</p>
+        ${remainingBalance ? `<p class="muted">Balance after purchase <strong class="${(remaining ?? 0) < 0 ? 'danger' : ''}">${escapeHtml(remainingBalance)}</strong></p>` : ''}
       </div>`}
     ${!needsTotal && category ? `<p class="${category.overLimitByMinor > 0 ? 'inline-note danger' : 'muted'}">
       ${escapeHtml(formatMinorUnits(Math.abs(category.remainingAfterMinor), impact!.currency))}
       ${category.overLimitByMinor > 0 ? 'over' : 'left in'} your ${escapeHtml(category.name)} limit
     </p>` : ''}
     ${note ? `<p class="inline-note">${escapeHtml(note)}</p>` : ''}
-    ${needsTotal ? '' : `<div class="btn-row">
+    ${needsTotal ? '' : `<div class="checkout-actions">
       <button id="btn-live-pause" type="button" class="btn primary">Wait 24 hours</button>
-      <button id="btn-live-cheaper" type="button" class="btn secondary">Look for a lower price</button>
+      <button id="btn-live-cheaper" type="button" class="btn secondary">Find lower prices</button>
     </div>`}
     <p id="live-action-feedback" class="status-text" role="status"></p>
   `;
@@ -385,10 +392,18 @@ async function renderLiveCheckoutCard(): Promise<void> {
   const search = document.querySelector<HTMLButtonElement>('#btn-live-cheaper');
   search?.addEventListener('click', async () => {
     search.disabled = true;
-    feedback.textContent = 'Looking for lower prices…';
+    feedback.textContent = '';
     try {
-      await searchForPrices(parsed.productTitle, parsed.currency, parsed.amountMinor ?? 0);
-      feedback.textContent = 'Search results are below.';
+      const item = items[0];
+      const title = item?.title ?? parsed.productTitle;
+      const draft = { currency: item?.currency ?? parsed.currency, amountMinor: item ? item.amountMinor : parsed.amountMinor, items };
+      if (items.length > 1 || needsSearchProduct(title)) {
+        await chrome.storage.local.set({ spendpause_price_search_draft: draft });
+        showPriceSearchDraft(draft);
+        focusPriceSearch(items.length > 1 ? 'price-search-item-0' : 'price-search-product');
+      } else {
+        await searchForPrices(title, draft);
+      }
     } catch {
       feedback.textContent = 'Couldn’t search for prices. Try again.';
     } finally {
@@ -419,60 +434,211 @@ async function renderPausedItems(): Promise<void> {
     : 'Nothing on hold.';
 }
 
-async function searchForPrices(productTitle: string, currency: string, amountMinor: number): Promise<void> {
+let priceSearchDraft: PriceSearchDraft | null = null;
+let searchingPrices = false;
+
+function focusPriceSearch(id = 'search-title'): void {
+  if (byId('overview-view').hidden) return;
+  byId('search-section').scrollIntoView({ block: 'start' });
+  byId(id).focus({ preventScroll: true });
+}
+
+function showPriceSearchDraft(draft: PriceSearchDraft): void {
+  priceSearchDraft = draft;
+  byId('search-section').hidden = false;
+  byId('price-search-change-item').hidden = true;
+  const form = byId('price-search-form');
+  const picker = byId('price-search-picker');
+  const choices = byId('price-search-items');
+  const items = draft.items ?? [];
+  picker.hidden = items.length < 2;
+  if (form.hidden) byId<HTMLInputElement>('price-search-product').value = '';
+  form.hidden = !picker.hidden;
+  choices.replaceChildren();
+  if (!picker.hidden) {
+    for (const [index, item] of items.entries()) {
+      const choice = document.createElement('button');
+      choice.type = 'button';
+      choice.id = `price-search-item-${index}`;
+      choice.className = 'btn price-search-choice';
+      const title = document.createElement('span');
+      title.textContent = item.title;
+      const arrow = document.createElement('span');
+      arrow.className = 'price-search-choice-arrow';
+      arrow.setAttribute('aria-hidden', 'true');
+      arrow.textContent = '›';
+      choice.append(title, arrow);
+      if (item.amountMinor !== null) {
+        const price = document.createElement('span');
+        price.className = 'offer-price';
+        price.textContent = formatMinorUnits(item.amountMinor, item.currency);
+        choice.append(price);
+      }
+      choice.addEventListener('click', () => {
+        void searchForPrices(item.title, { currency: item.currency, amountMinor: item.amountMinor, items });
+      });
+      choices.append(choice);
+    }
+  }
+  byId('price-search-status').hidden = true;
+  byId('search-results').replaceChildren();
+  byId('search-suggestions-host').replaceChildren();
+}
+
+async function searchForPrices(productTitle: string, draft: PriceSearchDraft): Promise<void> {
+  if (searchingPrices) return;
+  searchingPrices = true;
   const section = byId('search-section');
   section.hidden = false;
+  byId('price-search-form').hidden = true;
+  byId('price-search-picker').hidden = true;
+  byId('price-search-change-item').hidden = true;
   byId('search-suggestions-host').replaceChildren();
-  byId('search-results').textContent = 'Looking for lower prices…';
-  section.scrollIntoView({ block: 'nearest' });
+  byId('search-results').replaceChildren();
+  const status = byId('price-search-status');
+  status.classList.remove('sr-only');
+  status.textContent = draft.amountMinor === null ? 'Looking for this item…' : 'Looking for lower prices…';
+  status.hidden = false;
+  focusPriceSearch();
   try {
-    const result = await findCheaperOptionsWithSearch({ productTitle, currency, currentAmountMinor: amountMinor });
-    await chrome.storage.local.set({ spendpause_last_search_result: result });
-  } finally {
+    await chrome.storage.local.remove('spendpause_price_search_draft');
+    const result = await findCheaperOptionsWithSearch({ productTitle, currency: draft.currency, currentAmountMinor: draft.amountMinor });
+    await chrome.storage.local.set({ spendpause_last_search_result: { ...result, checkoutItems: draft.items } });
+    searchingPrices = false;
     await renderOnlineSearchResult();
+  } catch {
+    status.textContent = 'Couldn’t search for prices. Try again.';
+    status.hidden = false;
+  } finally {
+    searchingPrices = false;
   }
 }
 
 async function renderOnlineSearchResult(): Promise<void> {
-  const stored = await chrome.storage.local.get('spendpause_last_search_result');
+  if (searchingPrices) return;
+  const stored = await chrome.storage.local.get(['spendpause_last_search_result', 'spendpause_price_search_draft']);
+  if (searchingPrices) return;
+  const draft = stored.spendpause_price_search_draft as PriceSearchDraft | undefined;
+  if (draft) {
+    showPriceSearchDraft(draft);
+    return;
+  }
+  priceSearchDraft = null;
+  byId('price-search-form').hidden = true;
+  byId('price-search-picker').hidden = true;
+  byId('price-search-change-item').hidden = true;
   const result = stored.spendpause_last_search_result as OnlineAlternativesResult | undefined;
   const section = byId('search-section');
   const container = byId('search-results');
   const suggestionsHost = byId('search-suggestions-host');
+  const status = byId('price-search-status');
   section.hidden = !result;
+  status.hidden = !result;
+  status.textContent = result?.errorMessage ? 'Couldn’t search for prices right now.' : '';
+  status.classList.toggle('sr-only', Boolean(result && !result.errorMessage));
   suggestionsHost.replaceChildren();
-  if (!result) {
-    container.replaceChildren();
+  container.replaceChildren();
+  if (!result) return;
+  const legacy = result.request ? null : result.query.match(/^Cheaper alternatives or lower prices for "([^"]+)" compared to ([A-Z]{3}) (\d+(?:\.\d+)?)$/);
+  const request = result.request ?? (legacy ? { productTitle: legacy[1], currency: legacy[2], amountMinor: Math.round(Number(legacy[3]) * 100) } : null);
+  if (request && needsSearchProduct(request.productTitle)) {
+    showPriceSearchDraft(request);
     return;
+  }
+  const draftForResult = request ? { currency: request.currency, amountMinor: request.amountMinor, items: result.checkoutItems } : null;
+  if (draftForResult && (draftForResult.items?.length ?? 0) > 1) {
+    priceSearchDraft = draftForResult;
+    byId('price-search-change-item').hidden = false;
   }
 
   if (result.errorMessage) {
-    const message = document.createElement('p');
-    message.textContent = 'Online search is unavailable right now.';
-    container.replaceChildren(message);
-    const request = result.query.match(/^Cheaper alternatives or lower prices for "([^"]+)" compared to ([A-Z]{3}) (\d+(?:\.\d+)?)$/);
-    if (request) {
+    if (request && draftForResult) {
       const retry = document.createElement('button');
       retry.type = 'button';
       retry.className = 'btn secondary';
       retry.textContent = 'Retry search';
       retry.addEventListener('click', () => {
-        void searchForPrices(request[1], request[2], Math.round(Number(request[3]) * 100));
+        void searchForPrices(request.productTitle, draftForResult);
       });
       container.append(retry);
     }
     return;
   }
 
-  const summary = document.createElement('p');
-  summary.className = 'search-copy';
-  summary.textContent = result.summaryText;
-  container.replaceChildren(summary);
+  if (request) {
+    const product = document.createElement('div');
+    product.className = 'search-product';
+    const title = document.createElement('p');
+    title.textContent = request.productTitle;
+    product.append(title);
+    if (request.amountMinor !== null) {
+      const reference = document.createElement('p');
+      reference.className = 'search-reference';
+      reference.textContent = `Your item price ${formatMinorUnits(request.amountMinor, request.currency)}`;
+      product.append(reference);
+    }
+    container.append(product);
+  }
+  const parsedBlocks = parsePriceSearchText(result.summaryText, result.citations);
+  const blocks = parsedBlocks.filter((block) => {
+    if (block.kind === 'text') return true;
+    if (!block.listingUrl) return false;
+    if (!request) return true;
+    const amount = parseCurrencyAmountToMinor(block.price, request.currency);
+    return amount?.currency === request.currency &&
+      (request.amountMinor === null || amount.amountMinor < request.amountMinor);
+  });
+  const hasOffers = blocks.some((block) => block.kind === 'offer');
+  const hasUnverifiedOffers = !hasOffers && parsedBlocks.some((block) => block.kind === 'offer');
+  status.textContent = hasOffers ? 'Price search complete.' : 'No verified listings found.';
+  const empty = document.createElement('div');
+  if (!hasOffers) {
+    empty.className = 'price-offer price-empty';
+    const title = document.createElement('h3');
+    title.textContent = request?.amountMinor != null ? 'No verified lower prices' : 'No verified listings';
+    empty.append(title);
+    container.append(empty);
+  }
+  for (const block of blocks) {
+    if (block.kind === 'text') {
+      if (hasUnverifiedOffers) continue;
+      const summary = document.createElement('p');
+      summary.className = 'muted';
+      summary.textContent = block.text;
+      (hasOffers ? container : empty).append(summary);
+      continue;
+    }
+    const offer = document.createElement('article');
+    offer.className = 'price-offer';
+    const title = document.createElement('h3');
+    title.textContent = block.title;
+    offer.append(title);
+    for (const [value, style] of [[block.price, 'offer-price'], [block.note, 'muted']]) {
+      if (!value) continue;
+      const detail = document.createElement('p');
+      detail.className = style;
+      detail.textContent = value;
+      offer.append(detail);
+    }
+    const url = block.listingUrl ? searchSourceUrl(block.listingUrl) : null;
+    if (!url) continue;
+    const link = document.createElement('a');
+    link.className = 'offer-link';
+    link.href = url.href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    const label = document.createElement('p');
+    label.className = 'offer-link-label';
+    label.textContent = 'View listing ↗';
+    offer.append(label);
+    link.append(offer);
+    container.append(link);
+  }
   const sources = document.createElement('ul');
   sources.className = 'sources';
   for (const source of result.sources) {
-    const url = URL.parse(source.uri);
-    if (!url || !['https:', 'http:'].includes(url.protocol)) continue;
+    const url = searchSourceUrl(source.uri);
+    if (!url) continue;
     const link = document.createElement('a');
     link.className = 'source-link';
     link.href = url.href;
@@ -483,14 +649,21 @@ async function renderOnlineSearchResult(): Promise<void> {
     item.append(link);
     sources.append(item);
   }
-  if (sources.childElementCount) container.append(sources);
+  if (sources.childElementCount) {
+    const references = document.createElement('div');
+    const heading = document.createElement('p');
+    heading.className = 'muted';
+    heading.textContent = 'Sources';
+    references.append(heading, sources);
+    container.append(references);
+  }
 
   if (result.searchSuggestionsHtml) {
     const iframe = document.createElement('iframe');
     iframe.title = 'Google Search suggestions';
     iframe.className = 'suggestions-frame';
     iframe.sandbox.add('allow-popups', 'allow-popups-to-escape-sandbox');
-    iframe.srcdoc = result.searchSuggestionsHtml;
+    iframe.srcdoc = '<!doctype html><meta name="color-scheme" content="light dark"><style>body{margin:0;background:transparent}</style>' + result.searchSuggestionsHtml;
     suggestionsHost.appendChild(iframe);
   }
 }
@@ -707,6 +880,27 @@ async function init(): Promise<void> {
     }
   });
 
+  byId('price-search-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const product = byId<HTMLInputElement>('price-search-product');
+    const title = product.value.trim();
+    if (!priceSearchDraft) return;
+    if (needsSearchProduct(title) || !/[\p{L}\p{N}]/u.test(title)) {
+      const status = byId('price-search-status');
+      status.classList.remove('sr-only');
+      status.textContent = 'Enter the name of the product.';
+      status.hidden = false;
+      product.focus();
+      return;
+    }
+    void searchForPrices(title, priceSearchDraft);
+  });
+  byId('price-search-change-item').addEventListener('click', () => {
+    if (!priceSearchDraft) return;
+    showPriceSearchDraft(priceSearchDraft);
+    focusPriceSearch('price-search-item-0');
+  });
+
   byId('btn-check-now').addEventListener('click', async () => {
     await triggerActiveTabCheck();
     await renderLiveCheckoutCard();
@@ -717,7 +911,7 @@ async function init(): Promise<void> {
     if (!tab?.url) return;
     await setOriginEnabled(new URL(tab.url).origin, false);
     await renderLiveCheckoutCard();
-    if (!enable.classList.contains('hidden')) enable.focus();
+    if (!enable.hidden) enable.focus();
   });
 
   const auth = byId<HTMLFormElement>('auth-signed-out');
@@ -851,8 +1045,14 @@ async function init(): Promise<void> {
     if (changes.spendpause_live_checkout) {
       await renderLiveCheckoutCard();
     }
-    if (changes.spendpause_last_search_result) {
+    if (changes.spendpause_last_search_result || changes.spendpause_price_search_draft) {
       await renderOnlineSearchResult();
+      if (changes.spendpause_price_search_draft?.newValue && !searchingPrices) {
+        focusPriceSearch(byId('price-search-picker').hidden ? 'price-search-product' : 'price-search-item-0');
+      }
+      else if (changes.spendpause_last_search_result?.newValue && !byId('search-section').hidden) {
+        focusPriceSearch();
+      }
     }
     if (changes.spendpause_auth_profile) {
       await Promise.all([renderAuthState(), renderBudgetSummary()]);

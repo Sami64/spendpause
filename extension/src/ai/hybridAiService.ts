@@ -21,11 +21,14 @@ import {
   getAppCheckDebugToken,
 } from '../config/firebaseConfig';
 import { sanitizeCheckoutPayload } from '../core/sanitizer';
+import { formatMinorUnits, normalizeCurrencyCode } from '../core/money';
+import { needsSearchProduct } from '../core/priceSearch';
 import type {
   InferenceSource,
   OnlineAlternativesResult,
   ParsedPurchaseCheck,
   SanitizedCheckoutPayload,
+  SearchCitation,
   SearchSourceLink,
 } from '../core/types';
 
@@ -336,7 +339,7 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
 
     const currencyRaw =
       typeof parsed?.currency === 'string' && /^[A-Z]{3}$/i.test(parsed.currency.trim())
-        ? parsed.currency.trim().toUpperCase()
+        ? normalizeCurrencyCode(parsed.currency)
         : sanitized.currency;
 
     let amountMinor: number | null = sanitized.totalMinor;
@@ -383,7 +386,7 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
 
     return {
       productTitle:
-        typeof parsed?.productTitle === 'string' && parsed.productTitle.trim()
+        needsSearchProduct(sanitized.productTitle) && typeof parsed?.productTitle === 'string' && parsed.productTitle.trim()
           ? parsed.productTitle.trim().slice(0, 160)
           : sanitized.productTitle,
       merchantName:
@@ -420,14 +423,16 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
 export async function findCheaperOptionsWithSearch(params: {
   productTitle: string;
   currency: string;
-  currentAmountMinor: number;
+  currentAmountMinor: number | null;
 }): Promise<OnlineAlternativesResult> {
-  const { ai } = ensureFirebaseRuntime();
-  const safeTitle = params.productTitle.replace(/[^\w\s\-.,()/]/g, '').slice(0, 140);
-  const majorAmount = (params.currentAmountMinor / 100).toFixed(2);
-  const query = `Cheaper alternatives or lower prices for "${safeTitle}" compared to ${params.currency} ${majorAmount}`;
+  const safeTitle = params.productTitle.replace(/[^\p{L}\p{N}\p{M}\s\-.,()/+&]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  const currency = normalizeCurrencyCode(params.currency);
+  const request = { productTitle: safeTitle, currency, amountMinor: params.currentAmountMinor };
+  const reference = request.amountMinor === null ? null : formatMinorUnits(request.amountMinor, currency);
+  const query = `Cheaper alternatives or lower prices for "${safeTitle}"${reference ? ` compared to ${reference}` : ''}`;
 
   try {
+    const { ai } = ensureFirebaseRuntime();
     const model = getGenerativeModel(ai, {
       model: SEARCH_GROUNDING_MODEL,
       tools: [{ googleSearch: {} }],
@@ -438,43 +443,43 @@ export async function findCheaperOptionsWithSearch(params: {
     });
 
     const prompt = [
-      `Find 2 to 3 realistic cheaper alternatives or comparable deals for: ${safeTitle}.`,
-      `Current checkout price: ${params.currency} ${majorAmount}.`,
-      'Keep the response concise with bullet points showing option name, typical price, and why it may save money.',
+      `Use Google Search to find up to 3 ${reference ? 'lower-priced' : 'matching'} listings for this exact product: ${safeTitle}.`,
+      `${reference ? `Compare to the current item price of ${reference}.` : `Find listings priced in ${currency}.`}${currency === 'GHS' ? ' Prefer sellers that ship within Ghana.' : ''}`,
+      'Match the model, variant and intended user when stated. Only include specific listings whose own product page confirms the price. Cite that product page in the same block, not a store homepage or category page. Note any delivery cost separately.',
+      'Use three lines per listing: "### Store — product", "Price: amount with currency", and "Note: one short sentence". If there are no verified matches, say so in one sentence.',
     ].join('\n');
 
     const result = await model.generateContent(prompt);
     const response = result.response;
     const summaryText = response.text();
-    const candidate = response.candidates?.[0] as
-      | {
-          groundingMetadata?: {
-            searchEntryPoint?: { renderedContent?: string };
-            groundingChunks?: Array<{
-              web?: { title?: string; uri?: string };
-            }>;
-          };
-        }
-      | undefined;
-
+    const candidate = response.candidates?.[0];
     const groundingMetadata = candidate?.groundingMetadata;
     const searchSuggestionsHtml =
       groundingMetadata?.searchEntryPoint?.renderedContent ?? null;
 
-    const sources: SearchSourceLink[] = [];
-    for (const chunk of groundingMetadata?.groundingChunks ?? []) {
-      if (chunk.web?.uri) {
-        sources.push({
-          title: chunk.web.title || chunk.web.uri,
-          uri: chunk.web.uri,
-        });
-      }
-    }
+    const chunks = (groundingMetadata?.groundingChunks ?? []).map(({ web }): SearchSourceLink | null =>
+      web?.uri ? { title: web.title || web.uri, uri: web.uri } : null);
+    const sources = chunks.filter((source): source is SearchSourceLink => source !== null);
+    const citations: SearchCitation[] = (groundingMetadata?.groundingSupports ?? []).flatMap((support) => {
+      const segment = support.segment;
+      if (!segment) return [];
+      const part = candidate?.content?.parts[segment.partIndex ?? 0]?.text;
+      const text = segment.text || (part && new TextDecoder().decode(
+        new TextEncoder().encode(part).subarray(segment.startIndex ?? 0, segment.endIndex)
+      ));
+      if (!text) return [];
+      return (support.groundingChunkIndices ?? []).flatMap((index) => {
+        const source = chunks[index];
+        return source ? [{ text, source }] : [];
+      });
+    });
 
     return {
       query,
+      request,
       summaryText,
       sources,
+      citations,
       searchSuggestionsHtml,
       inferenceSource: 'ONLINE_SEARCH',
       sourceLabel: 'Online search',
@@ -487,6 +492,7 @@ export async function findCheaperOptionsWithSearch(params: {
       : 'Online search is temporarily unavailable. Please tap Retry.';
     return {
       query,
+      request,
       summaryText: '',
       sources: [],
       searchSuggestionsHtml: null,

@@ -68,6 +68,12 @@ export interface ParsedPurchaseCheck {
   errorMessage?: string;
 }
 
+export interface CheckoutLineItem {
+  title: string;
+  currency: string;
+  amountMinor: number | null;
+}
+
 export interface BudgetImpactProjection {
   currency: string;
   purchaseAmountMinor: number;
@@ -96,10 +102,18 @@ export interface SearchSourceLink {
   uri: string;
 }
 
+export interface SearchCitation {
+  text: string;
+  source: SearchSourceLink;
+}
+
 export interface OnlineAlternativesResult {
   query: string;
   summaryText: string;
   sources: SearchSourceLink[];
+  citations?: SearchCitation[];
+  request?: { productTitle: string; currency: string; amountMinor: number | null };
+  checkoutItems?: CheckoutLineItem[];
   searchSuggestionsHtml: string | null;
   inferenceSource: 'ONLINE_SEARCH';
   sourceLabel: 'Online search';

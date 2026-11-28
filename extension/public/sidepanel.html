@@ -82,8 +82,9 @@
           </div>
           <div class="group checkout-group">
             <div class="checkout-context">
+              <p class="store-name" id="active-store-name" hidden></p>
               <p class="muted" id="active-store-label" role="status">Checking this tab…</p>
-              <button id="btn-enable-store" type="button" class="btn primary hidden">Enable this store</button>
+              <button id="btn-enable-store" type="button" class="btn secondary" hidden>Enable this store</button>
             </div>
             <div id="live-checkout-body" class="checkout-result hidden"></div>
             <details id="store-controls-row" class="store-controls hidden">
@@ -97,11 +98,21 @@
         </section>
 
         <section class="group search-section" id="search-section" aria-labelledby="search-title" hidden>
-          <div class="row-between section-heading">
-            <h2 id="search-title">Lower prices</h2>
-            <span class="pill">Online search</span>
+          <div class="row-between price-search-heading">
+            <h2 id="search-title" tabindex="-1">Price hunt</h2>
+            <button id="price-search-change-item" class="btn ghost tiny" type="button" hidden>Change item</button>
           </div>
-          <div id="search-results" class="muted" aria-live="polite"></div>
+          <div id="price-search-picker" class="price-search-picker" hidden>
+            <p class="muted">Pick an item to compare.</p>
+            <div id="price-search-items" class="price-search-items"></div>
+          </div>
+          <form id="price-search-form" class="field-group price-search-form" hidden>
+            <label for="price-search-product">What are you shopping for?</label>
+            <input id="price-search-product" name="product" type="search" maxlength="140" required />
+            <button type="submit" class="btn primary">Find lower prices</button>
+          </form>
+          <p id="price-search-status" class="muted" role="status" hidden></p>
+          <div id="search-results" class="search-results"></div>
           <div id="search-suggestions-host"></div>
         </section>
 

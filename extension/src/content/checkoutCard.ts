@@ -1,6 +1,6 @@
 import { detectCheckoutFromDocument, type DetectedCheckout } from '../core/checkoutDetector';
 import { formatMinorUnits, parseCurrencyAmountToMinor } from '../core/money';
-import type { BudgetImpactProjection, ParsedPurchaseCheck } from '../core/types';
+import type { BudgetImpactProjection, CheckoutLineItem, ParsedPurchaseCheck } from '../core/types';
 
 const CARD_HOST_ID = 'spendpause-checkout-card-host';
 
@@ -65,6 +65,7 @@ function renderCard(params: {
   impact?: BudgetImpactProjection | null;
   statusBanner?: string | null;
   paused?: boolean;
+  items?: CheckoutLineItem[];
   fingerprint: string;
 }): void {
   requestAnimationFrame(() => {
@@ -184,10 +185,9 @@ function renderCard(params: {
     if (!parsed) return;
 
     const needsTotal = parsed.needsManualTotal || parsed.amountMinor === null;
-    const projection = impact?.projectedAfterPurchaseMinor;
-    const hasProjection = !needsTotal && projection != null;
     const total = parsed.amountMinor === null ? '' : formatMinorUnits(parsed.amountMinor, parsed.currency);
-    const amount = hasProjection ? formatMinorUnits(projection, impact!.currency) : total;
+    const remaining = impact?.projectedAfterPurchaseMinor;
+    const remainingBalance = impact && remaining != null ? formatMinorUnits(remaining, impact.currency) : '';
     const limit = impact?.matchedCategory;
     const note = impact?.sharingRevoked
       ? 'Budget sharing is off on your phone.'
@@ -213,9 +213,9 @@ function renderCard(params: {
             </div>
           </form>` : `
           <div class="sp-metric">
-            <p class="sp-sub">${hasProjection ? 'After purchase' : 'Checkout total'}</p>
-            <p class="sp-impact${hasProjection && projection < 0 ? ' warn' : ''}">${escapeHtml(amount)}</p>
-            ${hasProjection ? `<p class="sp-sub">Order total ${escapeHtml(total)}</p>` : ''}
+            <p class="sp-sub">Checkout total</p>
+            <p class="sp-impact">${escapeHtml(total)}</p>
+            ${remainingBalance ? `<p class="sp-sub">Balance after purchase <strong class="${(remaining ?? 0) < 0 ? 'warn' : ''}">${escapeHtml(remainingBalance)}</strong></p>` : ''}
           </div>`}
         ${!needsTotal && limit ? `<p class="sp-alert ${limit.overLimitByMinor > 0 ? 'danger' : 'ok'}">
           ${escapeHtml(formatMinorUnits(Math.abs(limit.remainingAfterMinor), impact!.currency))}
@@ -226,7 +226,7 @@ function renderCard(params: {
         ${needsTotal ? '' : `<div class="sp-actions">
           <button type="button" class="sp-btn sp-btn-primary" id="sp-wait-24h" ${paused ? 'disabled' : ''}>${paused ? 'Paused' : 'Wait 24 hours'}</button>
           <button type="button" class="sp-btn sp-btn-secondary" id="sp-continue">Continue</button>
-          <button type="button" class="sp-btn sp-btn-ghost" id="sp-cheaper">Look for a lower price</button>
+          <button type="button" class="sp-btn sp-btn-ghost" id="sp-cheaper">Find lower prices</button>
         </div>`}
         <p class="sp-meta" data-testid="inference-source">${escapeHtml(parsed.sourceLabel)}</p>
       </div>
@@ -275,6 +275,7 @@ function renderCard(params: {
         };
         lastParsedCheck = updatedParsed;
         renderCard({
+          items: params.items,
           anchorElement: params.anchorElement,
           parsed: updatedParsed,
           impact: response.impact,
@@ -303,6 +304,7 @@ function renderCard(params: {
 
       if (response?.ok) {
         renderCard({
+          items: params.items,
           anchorElement: params.anchorElement,
           parsed: current,
           impact,
@@ -325,11 +327,16 @@ function renderCard(params: {
         type: 'FIND_CHEAPER_OPTION',
         productTitle: current.productTitle,
         currency: current.currency,
-        amountMinor: current.amountMinor ?? 0,
+        amountMinor: current.amountMinor,
+        items: params.items,
       });
-      if (feedback) feedback.textContent = response?.ok && !response.searchResult?.errorMessage
-        ? 'Open the SpendPause panel to see lower prices.'
-        : 'Couldn’t search for prices. Try again.';
+      if (feedback) {
+        feedback.textContent = response?.chooseItem ? 'Pick an item in SpendPause.' : response?.needsProduct
+          ? 'Add the product name in SpendPause.'
+          : response?.ok && !response.searchResult?.errorMessage
+            ? 'See what we found in SpendPause.'
+            : 'Couldn’t search for prices. Try again.';
+      }
       search.disabled = false;
     });
   });
@@ -385,6 +392,7 @@ async function evaluateCurrentPage(force = false): Promise<void> {
   const result = await safeSendMessage({
     type: 'CHECK_PURCHASE',
     payload: detected.payload,
+    items: detected.items,
     pageUrl: window.location.href,
   });
 
@@ -401,6 +409,7 @@ async function evaluateCurrentPage(force = false): Promise<void> {
   renderCard({
     anchorElement: detected.anchorElement,
     parsed,
+    items: detected.items,
     impact: result.impact ?? null,
     fingerprint: detected.fingerprint,
   });
