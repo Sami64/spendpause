@@ -205,7 +205,7 @@ async function renderBudgetSummary(): Promise<void> {
 
   const amount = summary.trackedBalanceMinor === null
     ? null
-    : formatMinorUnits(summary.trackedBalanceMinor, summary.currency);
+    : formatMinorUnits(summary.trackedBalanceMinor, summary.currency).replace('GH₵', 'GH₵\u00a0');
   const afterBills = summary.upcomingBillsTotalMinor > 0 && summary.projectedAfterBillsMinor !== null
     ? formatMinorUnits(summary.projectedAfterBillsMinor, summary.currency)
     : null;
