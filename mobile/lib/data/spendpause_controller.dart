@@ -218,8 +218,10 @@ class SpendPauseController extends ChangeNotifier {
       imagePath: imagePath,
       fallbackCurrency: primaryCurrency,
     );
-    await db.upsertDraft(draft);
-    await load();
+    if (draft.errorMessage == null || draft.amountMinor > 0) {
+      await db.upsertDraft(draft);
+      await load();
+    }
     return draft;
   }
 

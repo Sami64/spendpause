@@ -176,7 +176,7 @@ class SpendPauseAiAdapter(private val context: Context) {
 
         val promptText = buildString {
             appendLine("Extract private receipt fields on-device from ONLY the provided input.")
-            appendLine("Return ONLY JSON: {\"merchant\": string, \"itemSummary\": string, \"amountMinor\": integer, \"currency\": \"GHS\", \"suggestedCategory\": \"Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Other\", \"confidence\": 0.0..1.0}")
+            appendLine("Return ONLY JSON: {\"isReceipt\": boolean (false if unrelated to a receipt, invoice, bill, or payment alert), \"merchant\": string, \"itemSummary\": string, \"essentialSummary\": string (one concise sentence summarizing ONLY the essential transaction details like \"Debit Alert: GHS 80.00 spent at Makola Fresh Mart on 2026-11-21 via Bank Card. Ref: TXN-882104.\"), \"amountMinor\": integer, \"currency\": \"GHS\", \"suggestedCategory\": \"Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Other\", \"confidence\": 0.0..1.0}")
             appendLine("Multiply the exact receipt total by 100 to get integer minor units. Default currency: $fallbackCurrency. Never invent numbers.")
             if (combinedText.isNotBlank()) {
                 appendLine("Receipt text:")
@@ -202,9 +202,12 @@ class SpendPauseAiAdapter(private val context: Context) {
             val (response, modelLabel) = nanoResult
             val parsed = extractJson(response.text.orEmpty())
             val llmAmount = parsed?.optInt("amountMinor", -1)?.takeIf { it > 0 }
+            val isReceipt = parsed?.optBoolean("isReceipt", true) ?: true
             return mapOf(
+                "isReceipt" to isReceipt,
                 "merchant" to (parsed?.optString("merchant")?.takeIf { it.isNotBlank() } ?: fallbackParsed.merchant),
                 "itemSummary" to (parsed?.optString("itemSummary") ?: ""),
+                "essentialSummary" to (parsed?.optString("essentialSummary") ?: ""),
                 "amountMinor" to (llmAmount ?: fallbackParsed.amountMinor),
                 "currency" to (parsed?.optString("currency")?.takeIf { it.length == 3 } ?: fallbackParsed.currency),
                 "suggestedCategory" to (parsed?.optString("suggestedCategory")?.takeIf { it.isNotBlank() } ?: fallbackParsed.category),
@@ -401,47 +404,64 @@ class SpendPauseAiAdapter(private val context: Context) {
             Regex("USD|\\$", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "USD"
             Regex("EUR|€", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "EUR"
             Regex("GBP|£", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "GBP"
+            Regex("NGN|₦", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "NGN"
+            Regex("KES|KSh", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "KES"
             else -> fallbackCurrency.uppercase()
         }
 
-        val moneyRegex = Regex("(?:GH[₵¢]|GHS|\\$|€|£)?\\s*(\\d{1,3}(?:,\\d{3})*|\\d+)\\.(\\d{2})")
-        val totalLineRegex = Regex("\\b(grand\\s+total|order\\s+total|total\\s+paid|amount\\s+due|total|net\\s+payable)\\b", RegexOption.IGNORE_CASE)
+        val moneyRegex = Regex("(?:GH[₵¢]|GHS|USD|EUR|GBP|NGN|KES|KSh|\\$|€|£|₦)?\\s*(\\d{1,3}(?:,\\d{3})*|\\d+)\\.(\\d{2})")
+        val priorityLineRegex = Regex("\\b(grand\\s+total|order\\s+total|total\\s+paid|amount\\s+due|amount|paid|debit|sent|payment|spent|total|net\\s+payable)\\b", RegexOption.IGNORE_CASE)
+        val balanceLineRegex = Regex("\\b(balance|available|remaining|bal)\\b", RegexOption.IGNORE_CASE)
+
+        fun cleanLine(line: String): String = line
+            .replace(Regex("\\b\\d{1,2}:\\d{2}(?::\\d{2})?\\s*(?:[AP]M)?\\b", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("\\b\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}\\b"), " ")
+            .replace(Regex("\\b\\d{1,2}[-/]\\d{1,2}[-/]\\d{2,4}\\b"), " ")
+            .replace(Regex("\\b(?:ref|txn|id|receipt)\\s*[:#-]?\\s*[A-Z0-9-]+\\b", RegexOption.IGNORE_CASE), " ")
 
         var detectedMinor = 0
-        // Prefer lines explicitly labelled Total / Amount Due
-        for (i in lines.indices) {
-            if (totalLineRegex.containsMatchIn(lines[i]) && !lines[i].contains("subtotal", ignoreCase = true)) {
-                val m = moneyRegex.find(lines[i]) ?: lines.getOrNull(i + 1)?.let { moneyRegex.find(it) }
+        // Prefer non-balance lines explicitly labelled Total / Amount / Paid / Debit / Payment
+        for (i in lines.indices.reversed()) {
+            val line = lines[i]
+            if (priorityLineRegex.containsMatchIn(line) && !balanceLineRegex.containsMatchIn(line) && !line.contains("subtotal", ignoreCase = true)) {
+                val m = moneyRegex.find(cleanLine(line)) ?: lines.getOrNull(i + 1)?.takeIf { !balanceLineRegex.containsMatchIn(it) }?.let { moneyRegex.find(cleanLine(it)) }
                 if (m != null) {
                     val major = m.groupValues[1].replace(",", "").toIntOrNull() ?: 0
                     val minor = m.groupValues[2].toIntOrNull() ?: 0
                     detectedMinor = major * 100 + minor
+                    if (detectedMinor > 0) break
                 }
             }
         }
 
-        // Otherwise pick the largest explicit decimal amount on the receipt/price tag
+        // Otherwise pick the first explicit decimal or currency amount on non-balance lines
         if (detectedMinor == 0) {
-            val allAmounts = moneyRegex.findAll(text).mapNotNull { m ->
+            val nonBalanceText = lines.filterNot { balanceLineRegex.containsMatchIn(it) }.joinToString("\n") { cleanLine(it) }
+            val allAmounts = moneyRegex.findAll(nonBalanceText).mapNotNull { m ->
                 val major = m.groupValues[1].replace(",", "").toIntOrNull() ?: return@mapNotNull null
                 val minor = m.groupValues[2].toIntOrNull() ?: 0
                 major * 100 + minor
-            }.toList()
+            }.filter { it > 0 }.toList()
             if (allAmounts.isNotEmpty()) {
-                detectedMinor = allAmounts.max()
+                detectedMinor = allAmounts.first()
             } else {
-                val wholeRegex = Regex("(?:GH[₵¢]|GHS|\\$|€|£)\\s*(\\d{1,6})")
-                detectedMinor = wholeRegex.findAll(text).mapNotNull {
+                val wholeRegex = Regex("(?:GH[₵¢]|GHS|USD|EUR|GBP|\\$|€|£)\\s*(\\d{1,6})")
+                detectedMinor = wholeRegex.findAll(nonBalanceText).mapNotNull {
                     it.groupValues[1].toIntOrNull()?.times(100)
-                }.maxOrNull() ?: 0
+                }.firstOrNull { it > 0 } ?: 0
             }
         }
 
-        // Pick first clean text line as merchant hint
-        val merchant = lines.firstOrNull { line ->
+        // Pick merchant hint (skip status bar and boilerplate headers)
+        val labeledMerchant = Regex("(?:merchant|store|vendor|paid to|sent to|recipient)\\s*[:\\-]\\s*([^\\n]{2,40})", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.trim()
+        val atMerchant = Regex("(?:at|to|from)\\s+([A-Za-z][A-Za-z0-9 &.\\-]{1,39}?)(?:\\s+on\\b|\\s+via\\b|[.\\n]|$)", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.trim()
+        val skipHeaderRegex = Regex("^(\\d{1,2}:\\d{2}(\\s?[AP]M)?|5G|LTE|Wi-?Fi|\\d{1,3}%|Done|Back|Close|Cancel|receipt|tax\\s+invoice|invoice|order\\s+summary|payment|transaction|details|success|completed)$", RegexOption.IGNORE_CASE)
+        val merchant = labeledMerchant ?: atMerchant ?: lines.firstOrNull { line ->
             line.length in 2..48 &&
                 !Regex("^[\\d\\s.,:/-]+$").matches(line) &&
-                !Regex("^(receipt|tax\\s+invoice|invoice|order\\s+summary)$", RegexOption.IGNORE_CASE).matches(line)
+                !skipHeaderRegex.matches(line)
         }?.take(48) ?: "Receipt entry"
 
         val lower = text.lowercase()

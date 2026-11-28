@@ -96,37 +96,75 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
     String? rawText,
     String? imagePath,
   }) async {
+    if ((imagePath == null || imagePath.isEmpty) &&
+        (rawText == null || rawText.trim().isEmpty)) {
+      setState(() {
+        _statusMessage = 'Paste receipt/alert text or import a screenshot first.';
+        _statusIsError = true;
+      });
+      return;
+    }
+
     setState(() {
       _processing = true;
       _statusMessage = null;
       _statusIsError = false;
     });
 
-    final draft = await widget.controller.createDraftFromLocalInput(
-      sourceChannel: sourceChannel,
-      rawText: rawText,
-      imagePath: imagePath,
-    );
+    try {
+      final draft = await widget.controller.createDraftFromLocalInput(
+        sourceChannel: sourceChannel,
+        rawText: rawText,
+        imagePath: imagePath,
+      );
 
-    final dup = widget.controller.findDuplicateForDraft(draft);
+      final dup = draft.errorMessage == null
+          ? widget.controller.findDuplicateForDraft(draft)
+          : null;
 
-    setState(() {
-      _activeDraft = draft;
-      _duplicateMatch = dup;
-      if (draft.rawSnippet != null && draft.rawSnippet!.isNotEmpty) {
-        _pasteCtrl.text = draft.rawSnippet!;
-      }
-      _merchantCtrl.text = draft.merchant;
-      _amountCtrl.text =
-          draft.amountMinor > 0 ? (draft.amountMinor / 100).toStringAsFixed(2) : '';
-      _currency = draft.currency;
-      _category = _categories.contains(draft.suggestedCategory)
-          ? draft.suggestedCategory
-          : 'Other';
-      _statusMessage = draft.itemSummary.isNotEmpty ? draft.itemSummary : null;
-      _statusIsError = false;
-      _processing = false;
-    });
+      if (!mounted) return;
+      setState(() {
+        if (draft.errorMessage != null && draft.amountMinor <= 0) {
+          _activeDraft = draft.rawSnippet != null ? draft : null;
+          _duplicateMatch = null;
+          if (draft.rawSnippet != null && draft.rawSnippet!.isNotEmpty) {
+            _pasteCtrl.text = draft.rawSnippet!;
+          } else if (imagePath != null) {
+            _pasteCtrl.clear();
+          }
+          _merchantCtrl.text = draft.merchant;
+          _amountCtrl.clear();
+          _statusMessage = draft.errorMessage;
+          _statusIsError = true;
+        } else {
+          _activeDraft = draft;
+          _duplicateMatch = dup;
+          if (draft.rawSnippet != null && draft.rawSnippet!.isNotEmpty) {
+            _pasteCtrl.text = draft.rawSnippet!;
+          }
+          _merchantCtrl.text = draft.merchant;
+          _amountCtrl.text = draft.amountMinor > 0
+              ? (draft.amountMinor / 100).toStringAsFixed(2)
+              : '';
+          _currency = draft.currency;
+          _category = _categories.contains(draft.suggestedCategory)
+              ? draft.suggestedCategory
+              : 'Other';
+          _statusMessage = draft.errorMessage ??
+              (draft.itemSummary.isNotEmpty ? draft.itemSummary : null);
+          _statusIsError = draft.errorMessage != null;
+        }
+        _processing = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage =
+            'Could not process this receipt ($e). You can enter the transaction manually below.';
+        _statusIsError = true;
+        _processing = false;
+      });
+    }
   }
 
   Future<void> _confirmPayment() async {
@@ -263,6 +301,40 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
               child: Text(_processing ? 'Processing locally…' : 'Create draft'),
             ),
           ),
+          if (_processing) ...[
+            const SizedBox(height: 10),
+            const LinearProgressIndicator(),
+          ],
+          if (_statusMessage != null) ...[
+            const SizedBox(height: 10),
+            Card(
+              key: const Key('draft_status_banner'),
+              color: _statusIsError ? Colors.red.shade50 : Colors.teal.shade50,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      _statusIsError ? Icons.error_outline : Icons.info_outline,
+                      color: _statusIsError ? Colors.red.shade700 : Colors.teal.shade800,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _statusMessage!,
+                        style: TextStyle(
+                          color: _statusIsError ? Colors.red.shade800 : Colors.teal.shade900,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           if (_duplicateMatch != null) ...[
             const SizedBox(height: 12),
             Card(
@@ -359,20 +431,6 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
                   )
                   .toList(),
               onChanged: (v) => setState(() => _selectedAccountId = v),
-            ),
-          ],
-          if (_processing) ...[
-            const SizedBox(height: 8),
-            const LinearProgressIndicator(),
-          ],
-          if (_statusMessage != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _statusMessage!,
-              style: TextStyle(
-                color: _statusIsError ? Colors.red.shade700 : Colors.teal.shade800,
-                fontWeight: FontWeight.w500,
-              ),
             ),
           ],
           const SizedBox(height: 16),

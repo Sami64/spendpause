@@ -189,6 +189,7 @@ class ReceiptDraft {
     this.rawSnippet,
     this.confidence = 1.0,
     this.status = DraftStatus.draft,
+    this.errorMessage,
   });
 
   final String id;
@@ -206,6 +207,7 @@ class ReceiptDraft {
   final String? rawSnippet;
   final double confidence;
   final DraftStatus status;
+  final String? errorMessage;
 
   ReceiptDraft copyWith({
     String? merchant,
@@ -218,6 +220,7 @@ class ReceiptDraft {
     InferenceSource? inferenceSource,
     String? modelName,
     DraftStatus? status,
+    String? errorMessage,
   }) {
     return ReceiptDraft(
       id: id,
@@ -235,6 +238,7 @@ class ReceiptDraft {
       rawSnippet: rawSnippet,
       confidence: confidence,
       status: status ?? this.status,
+      errorMessage: errorMessage ?? this.errorMessage,
     );
   }
 }

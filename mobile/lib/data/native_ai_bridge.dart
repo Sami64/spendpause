@@ -4,7 +4,6 @@ import 'package:firebase_ai/firebase_ai.dart';
 import 'package:flutter/services.dart';
 
 import '../domain/models.dart';
-import '../domain/money.dart';
 import '../domain/sanitizer.dart';
 
 class NativeAiDiagnostics {
@@ -123,44 +122,133 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
         final rawSource = (nativeRes['inferenceSource'] as String?)?.toUpperCase();
         // Private receipts MUST ONLY be labelled Processed on this device if SDK verified ON_DEVICE
         final verifiedLocal = rawSource == 'ON_DEVICE';
-        final amount = (nativeRes['amountMinor'] as num?)?.toInt();
-        final merchant = (nativeRes['merchant'] as String?)?.trim();
-        final category = (nativeRes['suggestedCategory'] as String?)?.trim();
-        final currency = (nativeRes['currency'] as String?)?.trim().toUpperCase();
-
         final extractedText = (nativeRes['extractedText'] as String?)?.trim();
+        final textToParse = (extractedText != null && extractedText.isNotEmpty)
+            ? extractedText
+            : rawText;
+        final deterministicParsed = textToParse != null
+            ? extractAmountFromReceiptText(
+                textToParse,
+                fallbackCurrency: fallbackCurrency,
+              )
+            : null;
+
+        final nativeAmount = (nativeRes['amountMinor'] as num?)?.toInt();
+        final amount = (nativeAmount != null && nativeAmount > 0)
+            ? nativeAmount
+            : (deterministicParsed?.amountMinor ?? 0);
+
+        final nativeMerchant = (nativeRes['merchant'] as String?)?.trim();
+        final hasNativeMerchant = nativeMerchant != null &&
+            nativeMerchant.isNotEmpty &&
+            nativeMerchant != 'Receipt' &&
+            nativeMerchant != 'Receipt entry' &&
+            nativeMerchant != 'Manual entry';
+        final merchant = hasNativeMerchant
+            ? nativeMerchant
+            : _extractMerchantHint(textToParse);
+
+        final nativeCategory = (nativeRes['suggestedCategory'] as String?)?.trim();
+        final category = (nativeCategory != null &&
+                nativeCategory.isNotEmpty &&
+                nativeCategory != 'Other')
+            ? nativeCategory
+            : _guessCategory(textToParse ?? '');
+
+        final nativeCurrency = (nativeRes['currency'] as String?)?.trim().toUpperCase();
+        final currency = (nativeCurrency != null && nativeCurrency.length == 3)
+            ? nativeCurrency
+            : (deterministicParsed?.currency ?? fallbackCurrency);
+
+        final hasImage = imagePath != null && imagePath.isNotEmpty;
+        final isReceiptFlag = nativeRes['isReceipt'] as bool?;
+        final hasReadableText = textToParse != null && textToParse.trim().isNotEmpty;
+
+        String? errorMessage;
+        var finalMerchant = merchant;
+        String? displaySnippet;
+
+        if (hasImage && !hasReadableText) {
+          errorMessage =
+              'No readable text found in this image. Please upload a clear receipt or alert screenshot, or enter the details manually.';
+          finalMerchant = '';
+          displaySnippet = null;
+        } else if (hasImage &&
+            amount <= 0 &&
+            (isReceiptFlag == false ||
+                !looksLikeReceiptOrTransaction(textToParse ?? ''))) {
+          errorMessage =
+              'This screenshot does not look like a receipt or payment alert. Please upload a receipt/alert screenshot or enter the transaction manually.';
+          finalMerchant = '';
+          displaySnippet = null;
+        } else {
+          if (hasImage && amount <= 0) {
+            errorMessage =
+                'Could not detect a transaction amount from this screenshot. Review the extracted text and enter the amount manually.';
+          } else if (!hasImage && !hasReadableText) {
+            errorMessage = 'Paste receipt/alert text or import a screenshot first.';
+          }
+          final nativeSummary = (nativeRes['essentialSummary'] as String?)?.trim();
+          displaySnippet = (nativeSummary != null && nativeSummary.isNotEmpty)
+              ? nativeSummary
+              : (hasImage
+                  ? summarizeEssentialReceiptText(
+                      rawOcrText: textToParse,
+                      merchant: finalMerchant,
+                      amountMinor: amount,
+                      currency: currency,
+                    )
+                  : textToParse);
+        }
+
         final statusNote = (nativeRes['statusNote'] as String?)?.trim();
         return ReceiptDraft(
           id: 'draft_${DateTime.now().microsecondsSinceEpoch}',
-          merchant: (merchant != null && merchant.isNotEmpty)
-              ? merchant
-              : 'Receipt entry',
+          merchant: finalMerchant,
           itemSummary: statusNote ?? (nativeRes['itemSummary'] as String?) ?? '',
-          amountMinor: (amount != null && amount >= 0) ? amount : 0,
-          currency: (currency != null && currency.length == 3)
-              ? currency
-              : fallbackCurrency,
-          suggestedCategory:
-              (category != null && category.isNotEmpty) ? category : 'Other',
+          amountMinor: amount,
+          currency: currency,
+          suggestedCategory: category,
           occurredAt: DateTime.now(),
           inferenceSource:
               verifiedLocal ? InferenceSource.onDevice : InferenceSource.manual,
           modelName: verifiedLocal ? (nativeRes['modelName'] as String?) : null,
           sourceHash: sourceHash,
           sourceChannel: sourceChannel,
-          rawSnippet: (extractedText != null && extractedText.isNotEmpty)
-              ? extractedText
-              : rawText,
-          confidence: (nativeRes['confidence'] as num?)?.toDouble() ?? 0.8,
+          rawSnippet: displaySnippet,
+          confidence: (nativeRes['confidence'] as num?)?.toDouble() ??
+              (deterministicParsed != null ? 0.65 : 0.0),
+          errorMessage: errorMessage,
         );
       }
     } catch (_) {
       // Fall through to honest manual draft extraction without claiming on-device AI
     }
 
+    final hasImage = imagePath != null && imagePath.isNotEmpty;
+    if (hasImage && (rawText == null || rawText.trim().isEmpty)) {
+      return ReceiptDraft(
+        id: 'draft_${DateTime.now().microsecondsSinceEpoch}',
+        merchant: '',
+        itemSummary: '',
+        amountMinor: 0,
+        currency: fallbackCurrency,
+        suggestedCategory: 'Other',
+        occurredAt: DateTime.now(),
+        inferenceSource: InferenceSource.manual,
+        modelName: null,
+        sourceHash: sourceHash,
+        sourceChannel: sourceChannel,
+        rawSnippet: null,
+        confidence: 0.0,
+        errorMessage:
+            'Could not read this image on-device. Please try another receipt screenshot or enter the transaction manually.',
+      );
+    }
+
     // Deterministic pre-fill for manual review (labelled "Entered manually", NEVER "Processed on this device")
     final parsed = rawText != null
-        ? Money.parse(rawText, fallbackCurrency: fallbackCurrency)
+        ? extractAmountFromReceiptText(rawText, fallbackCurrency: fallbackCurrency)
         : null;
     final guessMerchant = _extractMerchantHint(rawText);
     return ReceiptDraft(
@@ -177,6 +265,9 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
       sourceChannel: sourceChannel,
       rawSnippet: rawText,
       confidence: parsed != null ? 0.5 : 0.0,
+      errorMessage: (rawText == null || rawText.trim().isEmpty)
+          ? 'Paste receipt/alert text or import a screenshot first.'
+          : null,
     );
   }
 
@@ -215,20 +306,61 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
         final source = InferenceSourceWire.fromWire(
           nativeRes['inferenceSource'] as String?,
         );
-        final amount = (nativeRes['amountMinor'] as num?)?.toInt() ?? sanitized.totalMinor;
+        final extractedText = (nativeRes['extractedText'] as String?)?.trim();
+        final summaryForFallback =
+            (extractedText != null && extractedText.isNotEmpty)
+                ? extractedText
+                : sanitized.visibleSummaryText;
+        final parsedFromSummary = extractAmountFromReceiptText(
+          summaryForFallback,
+          fallbackCurrency: sanitized.currency,
+        );
+        final nativeAmount = (nativeRes['amountMinor'] as num?)?.toInt();
+        final amount = nativeAmount ??
+            sanitized.totalMinor ??
+            parsedFromSummary?.amountMinor;
         final resCurrency =
-            (nativeRes['currency'] as String?)?.toUpperCase() ?? sanitized.currency;
+            (nativeRes['currency'] as String?)?.toUpperCase() ??
+                parsedFromSummary?.currency ??
+                sanitized.currency;
+        final rawTitle = (nativeRes['productTitle'] as String?)?.trim();
+        final productTitle = (rawTitle != null &&
+                rawTitle.isNotEmpty &&
+                rawTitle != 'Purchase check')
+            ? rawTitle
+            : (extractedText != null && extractedText.isNotEmpty
+                ? _extractMerchantHint(extractedText)
+                : sanitized.productTitle);
+        final rawCat = (nativeRes['suggestedCategory'] as String?)?.trim();
+        final category = (rawCat != null && rawCat.isNotEmpty && rawCat != 'Other')
+            ? rawCat
+            : _guessCategory('$productTitle $summaryForFallback');
+        final hasImage = imagePath != null && imagePath.isNotEmpty;
+        String? errorMessage;
+        if (hasImage && (extractedText == null || extractedText.isEmpty)) {
+          errorMessage =
+              'No readable text found in this image. Please upload a clear checkout screenshot or enter the total manually.';
+        } else if (hasImage &&
+            amount == null &&
+            !looksLikeReceiptOrTransaction(extractedText ?? '')) {
+          errorMessage =
+              'This image does not look like a checkout screen or price tag. Enter the product and total manually.';
+        } else if (hasImage && amount == null) {
+          errorMessage =
+              'Could not detect a price from this screenshot. Enter the exact total above to preview budget impact.';
+        }
         return PurchaseCheckResult(
-          productTitle: (nativeRes['productTitle'] as String?) ?? sanitized.productTitle,
+          productTitle: productTitle,
           merchantName: (nativeRes['merchantName'] as String?) ?? sanitized.merchantName,
           amountMinor: amount,
           currency: resCurrency,
-          suggestedCategory: (nativeRes['suggestedCategory'] as String?) ?? 'Shopping',
+          suggestedCategory: category,
           inferenceSource: source,
           modelName: nativeRes['modelName'] as String?,
           confidence: (nativeRes['confidence'] as num?)?.toDouble() ?? 0.85,
           needsManualTotal: amount == null,
-          extractedText: (nativeRes['extractedText'] as String?)?.trim(),
+          extractedText: extractedText,
+          errorMessage: errorMessage,
         );
       }
     } catch (_) {
@@ -284,7 +416,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
       }
     }
 
-    final parsedFromText = Money.parse(
+    final parsedFromText = extractAmountFromReceiptText(
       sanitized.visibleSummaryText,
       fallbackCurrency: sanitized.currency,
     );
@@ -428,19 +560,251 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
     }
   }
 
+  /// Extracts the most likely transaction total and currency from multi-line OCR or alert text.
+  static ({int amountMinor, String currency})? extractAmountFromReceiptText(
+    String? rawText, {
+    String fallbackCurrency = 'GHS',
+  }) {
+    if (rawText == null || rawText.trim().isEmpty) return null;
+
+    final lines = rawText
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+
+    final priorityRe = RegExp(
+      r'\b(total|order total|grand total|amount|paid|debit|sent|payment|spent|charge|subtotal|price)\b',
+      caseSensitive: false,
+    );
+    final balanceRe = RegExp(
+      r'\b(balance|available|remaining|bal)\b',
+      caseSensitive: false,
+    );
+
+    ({int amountMinor, String currency})? parseLineAmount(
+      String line, {
+      required bool requireCurrencyOrDecimal,
+    }) {
+      // Strip timestamps, dates, percentages, and ref codes before scanning numbers.
+      final cleaned = line
+          .replaceAll(RegExp(r'\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:[AP]M)?\b', caseSensitive: false), ' ')
+          .replaceAll(RegExp(r'\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b'), ' ')
+          .replaceAll(RegExp(r'\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b'), ' ')
+          .replaceAll(RegExp(r'\b\d+(?:\.\d+)?%'), ' ')
+          .replaceAll(RegExp(r'\b(?:ref|txn|id|receipt)\s*[:#-]?\s*[A-Z0-9-]+\b', caseSensitive: false), ' ');
+
+      final prefixMatch = RegExp(
+        r'(GH[₵¢]|GHS|USD|\$|EUR|€|GBP|£|NGN|₦|KES|KSh)\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?',
+        caseSensitive: false,
+      ).firstMatch(cleaned);
+      if (prefixMatch != null) {
+        final cur = _normalizeCurrencyToken(prefixMatch.group(1)!, fallbackCurrency);
+        return _buildMoney(prefixMatch.group(2)!, prefixMatch.group(3), cur);
+      }
+
+      final suffixMatch = RegExp(
+        r'(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?\s*(GHS|USD|EUR|GBP|NGN|KES)\b',
+        caseSensitive: false,
+      ).firstMatch(cleaned);
+      if (suffixMatch != null) {
+        final cur = _normalizeCurrencyToken(suffixMatch.group(3)!, fallbackCurrency);
+        return _buildMoney(suffixMatch.group(1)!, suffixMatch.group(2), cur);
+      }
+
+      final decimalMatch = RegExp(
+        r'(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})\b',
+      ).firstMatch(cleaned);
+      if (decimalMatch != null) {
+        return _buildMoney(
+          decimalMatch.group(1)!,
+          decimalMatch.group(2),
+          _detectCurrencyInText(cleaned, fallbackCurrency),
+        );
+      }
+
+      if (!requireCurrencyOrDecimal) {
+        final intMatch = RegExp(r'\b(\d{1,3}(?:,\d{3})+|\d+)\b').firstMatch(cleaned);
+        if (intMatch != null) {
+          return _buildMoney(
+            intMatch.group(1)!,
+            null,
+            _detectCurrencyInText(cleaned, fallbackCurrency),
+          );
+        }
+      }
+      return null;
+    }
+
+    // 1. Prefer lines with explicit payment/total keywords (excluding balance lines).
+    for (final line in lines.reversed) {
+      if (priorityRe.hasMatch(line) && !balanceRe.hasMatch(line)) {
+        final found = parseLineAmount(line, requireCurrencyOrDecimal: false);
+        if (found != null && found.amountMinor > 0) return found;
+      }
+    }
+
+    // 2. Next check lines with explicit currency symbols or decimals (excluding balance lines).
+    for (final line in lines) {
+      if (!balanceRe.hasMatch(line)) {
+        final found = parseLineAmount(line, requireCurrencyOrDecimal: true);
+        if (found != null && found.amountMinor > 0) return found;
+      }
+    }
+
+    // 3. Do not treat bare status-bar numbers/clocks as transaction amounts.
+    if (lines.length == 1 && looksLikeReceiptOrTransaction(lines.first)) {
+      return parseLineAmount(lines.first, requireCurrencyOrDecimal: false);
+    }
+    return null;
+  }
+
+  static ({int amountMinor, String currency})? _buildMoney(
+    String majorRaw,
+    String? minorRaw,
+    String currency,
+  ) {
+    final major = int.tryParse(majorRaw.replaceAll(',', ''));
+    final minor = int.tryParse((minorRaw ?? '00').padRight(2, '0'));
+    if (major == null || minor == null) return null;
+    return (amountMinor: major * 100 + minor, currency: currency);
+  }
+
+  static String _normalizeCurrencyToken(String token, String fallbackCurrency) {
+    final upper = token.toUpperCase();
+    if (upper.startsWith('GH')) return 'GHS';
+    if (upper == 'USD' || upper == r'$') return 'USD';
+    if (upper == 'EUR' || upper == '€') return 'EUR';
+    if (upper == 'GBP' || upper == '£') return 'GBP';
+    if (upper == 'NGN' || upper == '₦') return 'NGN';
+    if (upper == 'KES' || upper == 'KSH') return 'KES';
+    return fallbackCurrency.toUpperCase();
+  }
+
+  static String _detectCurrencyInText(String text, String fallbackCurrency) {
+    if (RegExp(r'GH[₵¢]|GHS|cedi', caseSensitive: false).hasMatch(text)) return 'GHS';
+    if (RegExp(r'USD|\$', caseSensitive: false).hasMatch(text)) return 'USD';
+    if (RegExp(r'EUR|€', caseSensitive: false).hasMatch(text)) return 'EUR';
+    if (RegExp(r'GBP|£', caseSensitive: false).hasMatch(text)) return 'GBP';
+    if (RegExp(r'NGN|₦', caseSensitive: false).hasMatch(text)) return 'NGN';
+    if (RegExp(r'KES|KSh', caseSensitive: false).hasMatch(text)) return 'KES';
+    return fallbackCurrency.toUpperCase();
+  }
+
+  /// Returns true when OCR text contains at least one currency, receipt, or payment indicator.
+  static bool looksLikeReceiptOrTransaction(String text) {
+    if (text.trim().isEmpty) return false;
+    return RegExp(
+      r'(GH[₵¢]|GHS|USD|\$|EUR|€|GBP|£|NGN|₦|KES|KSh|\b(receipt|invoice|order|total|subtotal|amount|paid|debit|credit|sent|transfer|momo|mobile money|payment|spent|transaction|merchant|store|checkout|price|tax|vat|ref)\b)',
+      caseSensitive: false,
+    ).hasMatch(text);
+  }
+
+  /// Condenses noisy OCR text from a screenshot into one clean essential summary line.
+  static String? summarizeEssentialReceiptText({
+    required String? rawOcrText,
+    required String merchant,
+    required int amountMinor,
+    required String currency,
+  }) {
+    final text = rawOcrText?.trim() ?? '';
+    if (text.isEmpty && amountMinor <= 0) return null;
+
+    final lower = text.toLowerCase();
+    final String prefix;
+    final String verb;
+    if (RegExp(r'\b(credit|received|deposit)\b').hasMatch(lower)) {
+      prefix = 'Credit Alert';
+      verb = 'received from';
+    } else if (RegExp(r'\brefund\b').hasMatch(lower)) {
+      prefix = 'Refund';
+      verb = 'refunded from';
+    } else if (RegExp(r'\b(debit|alert|momo|mobile money|transfer|sent|paid|payment|spent)\b')
+        .hasMatch(lower)) {
+      prefix = 'Debit Alert';
+      verb = 'spent at';
+    } else {
+      prefix = 'Receipt';
+      verb = 'at';
+    }
+
+    final dateMatch = RegExp(
+      r'\b(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4})\b',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final datePart = dateMatch != null ? ' on ${dateMatch.group(1)}' : '';
+
+    String? method;
+    final viaMatch = RegExp(
+      r'\bvia\s+([A-Za-z0-9 &.\-]{2,24}?)(?:\.|,|\n|\bRef\b|$)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (viaMatch != null) {
+      method = viaMatch.group(1)!.trim();
+    } else if (RegExp(r'\b(mtn\s+momo|telecel\s+cash|airteltigo\s+money|momo|mobile\s+money|apple\s+pay|bank\s+card|visa|mastercard)\b',
+            caseSensitive: false)
+        .firstMatch(text) case final m?) {
+      method = m.group(1)!.trim();
+    }
+    final methodPart = (method != null && method.isNotEmpty) ? ' via $method' : '';
+
+    final refMatch = RegExp(
+      r'\b(?:Ref|Txn|Transaction\s*ID|Reference)\s*[:#-]?\s*([A-Z0-9-]{4,24})\b',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final refPart = refMatch != null ? ' Ref: ${refMatch.group(1)}.' : '';
+
+    if (amountMinor > 0) {
+      final majorStr = (amountMinor / 100).toStringAsFixed(2);
+      final cleanMerchant = merchant.trim().isEmpty ? 'Merchant' : merchant.trim();
+      return '$prefix: ${currency.toUpperCase()} $majorStr $verb $cleanMerchant$datePart$methodPart.$refPart';
+    }
+
+    // No amount detected: return at most 2 clean non-status-bar lines.
+    final skipRe = RegExp(
+      r'^(\d{1,2}:\d{2}(\s?[AP]M)?|5G|LTE|Wi-?Fi|\d{1,3}%|Done|Back|Close|Cancel)$',
+      caseSensitive: false,
+    );
+    final cleanLines = text
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trim())
+        .where((l) => l.length >= 2 && !skipRe.hasMatch(l))
+        .take(2)
+        .toList();
+    return cleanLines.isEmpty ? null : cleanLines.join(' — ');
+  }
+
   static String _extractMerchantHint(String? rawText) {
     if (rawText == null || rawText.trim().isEmpty) return 'Manual entry';
+
+    final labeledMatch = RegExp(
+      r'(?:merchant|store|vendor|paid to|sent to|recipient)\s*[:\-]\s*([^\n]{2,40})',
+      caseSensitive: false,
+    ).firstMatch(rawText);
+    if (labeledMatch != null) {
+      return labeledMatch.group(1)!.trim();
+    }
+
     final atMatch = RegExp(
-      r'(?:at|to|from)\s+([A-Za-z0-9 &.\-]{2,40}?)(?:\s+on\b|\s+via\b|[.\n]|$)',
+      r'(?:at|to|from)\s+([A-Za-z][A-Za-z0-9 &.\-]{1,39}?)(?:\s+on\b|\s+via\b|[.\n]|$)',
       caseSensitive: false,
     ).firstMatch(rawText);
     if (atMatch != null) {
       return atMatch.group(1)!.trim();
     }
-    return rawText.trim().split('\n').first.trim().substring(
-          0,
-          rawText.trim().split('\n').first.trim().length.clamp(1, 40),
-        );
+
+    final skipLineRe = RegExp(
+      r'^(\d{1,2}:\d{2}(\s?[AP]M)?|5G|LTE|Wi-?Fi|\d{1,3}%|Done|Back|Close|Cancel|Receipt|Transaction|Payment|Details|Success|Successful|Completed|Order Summary)$',
+      caseSensitive: false,
+    );
+    for (final rawLine in rawText.split(RegExp(r'\r?\n'))) {
+      final line = rawLine.trim();
+      if (line.length < 2 || skipLineRe.hasMatch(line)) continue;
+      if (RegExp(r'^[\d.,\s:/-]+$').hasMatch(line)) continue;
+      return line.length > 40 ? line.substring(0, 40) : line;
+    }
+
+    return 'Receipt entry';
   }
 
   static String _guessCategory(String text) {

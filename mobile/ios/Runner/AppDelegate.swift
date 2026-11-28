@@ -1,4 +1,5 @@
 import Flutter
+import ImageIO
 import UIKit
 import Vision
 #if canImport(FirebaseCore)
@@ -10,15 +11,18 @@ import FirebaseAppCheck
 #if canImport(FirebaseAILogic)
 import FirebaseAILogic
 #endif
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 
-/// Native Swift adapter for Firebase AI Logic + Apple Foundation Models + Apple Vision OCR.
+/// Native Swift adapter for Apple Vision OCR + Apple Foundation Models + Firebase AI Logic.
 ///
 /// - Uses Apple Vision (VNRecognizeTextRequest) completely on-device to read receipt photos
-///   and checkout screenshots before handing extracted text to the model.
-/// - Private receipts use on-device Apple Foundation Models only.
+///   and checkout screenshots before handing extracted text to the model (or deterministic
+///   local fallback if Foundation Models isn't available).
+/// - Private receipts use on-device inference only and always preserve extracted OCR text.
 /// - Sanitized purchase checks use .hybridModel(primary: systemModel, secondary: cloudModel)
-///   when cloud fallback is opted in, and report actual model provenance from
-///   `response.rawResponse.modelVersion`.
+///   when cloud fallback is opted in, and report actual model provenance.
 /// - Online alternatives use a separate cloud request with `.googleSearch()`.
 final class SpendPauseAiAdapter {
   static let cloudFallbackModel = "gemini-3.5-flash-lite"
@@ -47,6 +51,17 @@ final class SpendPauseAiAdapter {
       return [
         "platform": "ios",
         "localModelAvailable": available,
+        "localModelDescription": "Apple Foundation Models (FirebaseAI): \(reason)",
+        "appCheckReady": appCheckConfigured,
+      ]
+    }
+    #elseif canImport(FoundationModels)
+    if #available(iOS 26.0, *) {
+      let available = SystemLanguageModel.default.isAvailable
+      let reason = String(describing: SystemLanguageModel.default.availability)
+      return [
+        "platform": "ios",
+        "localModelAvailable": available,
         "localModelDescription": "Apple Foundation Models: \(reason)",
         "appCheckReady": appCheckConfigured,
       ]
@@ -55,9 +70,23 @@ final class SpendPauseAiAdapter {
     return [
       "platform": "ios",
       "localModelAvailable": false,
-      "localModelDescription": "Requires iOS 26+/27 with Apple Intelligence enabled",
+      "localModelDescription": "Apple Vision OCR active; Apple Foundation Models requires iOS 26+ with Apple Intelligence",
       "appCheckReady": appCheckConfigured,
     ]
+  }
+
+  private static func cgOrientation(from orientation: UIImage.Orientation) -> CGImagePropertyOrientation {
+    switch orientation {
+    case .up: return .up
+    case .down: return .down
+    case .left: return .left
+    case .right: return .right
+    case .upMirrored: return .upMirrored
+    case .downMirrored: return .downMirrored
+    case .leftMirrored: return .leftMirrored
+    case .rightMirrored: return .rightMirrored
+    @unknown default: return .up
+    }
   }
 
   /// Runs Apple Vision text recognition completely on-device for a local image file.
@@ -66,78 +95,103 @@ final class SpendPauseAiAdapter {
           let cgImage = uiImage.cgImage else {
       return nil
     }
+    let orientation = Self.cgOrientation(from: uiImage.imageOrientation)
 
     return await withCheckedContinuation { continuation in
-      let request = VNRecognizeTextRequest { req, _ in
-        let observations = req.results as? [VNRecognizedTextObservation] ?? []
-        let lines = observations.compactMap { $0.topCandidates(1).first?.string }
-        continuation.resume(returning: lines.isEmpty ? nil : lines.joined(separator: "\n"))
-      }
-      request.recognitionLevel = .accurate
-      request.usesLanguageCorrection = true
+      DispatchQueue.global(qos: .userInitiated).async {
+        let request = VNRecognizeTextRequest { req, _ in
+          let observations = req.results as? [VNRecognizedTextObservation] ?? []
+          let lines = observations.compactMap { $0.topCandidates(1).first?.string }
+          continuation.resume(returning: lines.isEmpty ? nil : lines.joined(separator: "\n"))
+        }
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
 
-      let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-      do {
-        try handler.perform([request])
-      } catch {
-        continuation.resume(returning: nil)
+        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
+        do {
+          try handler.perform([request])
+        } catch {
+          continuation.resume(returning: nil)
+        }
       }
     }
+  }
+
+  private func runOnDevicePrompt(_ prompt: String) async throws -> (content: String, modelVersion: String)? {
+    #if canImport(FirebaseAILogic)
+    if #available(iOS 26.0, *) {
+      let ai = FirebaseAI.firebaseAI(backend: .googleAI())
+      let systemModel = FirebaseAI.SystemLanguageModel.default
+      guard systemModel.isAvailable else { return nil }
+      let session = ai.generativeModelSession(model: systemModel)
+      let response = try await session.respond(to: prompt)
+      let modelVersion = response.rawResponse.modelVersion ?? ""
+      return (response.content, modelVersion)
+    }
+    #elseif canImport(FoundationModels)
+    if #available(iOS 26.0, *) {
+      let systemModel = SystemLanguageModel.default
+      guard systemModel.isAvailable else { return nil }
+      let session = LanguageModelSession(model: systemModel)
+      let response = try await session.respond(to: prompt)
+      return (response.content, Self.appleOnDeviceModelId)
+    }
+    #endif
+    return nil
   }
 
   func interpretPrivateReceiptLocalOnly(
     rawText: String?,
     imagePath: String?,
     fallbackCurrency: String
-  ) async throws -> [String: Any] {
-    var combinedText = rawText ?? ""
+  ) async -> [String: Any] {
+    var combinedText = (rawText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     if let path = imagePath, !path.isEmpty {
-      if let ocrText = await recognizeTextOnDevice(imagePath: path), !ocrText.isEmpty {
+      if let ocrText = await recognizeTextOnDevice(imagePath: path)?
+        .trimmingCharacters(in: .whitespacesAndNewlines), !ocrText.isEmpty {
         combinedText = combinedText.isEmpty ? ocrText : "\(combinedText)\n\(ocrText)"
       }
     }
 
-    #if canImport(FirebaseAILogic)
-    if #available(iOS 26.0, *) {
-      let ai = FirebaseAI.firebaseAI(backend: .googleAI())
-      let systemModel = FirebaseAI.SystemLanguageModel.default
-      guard systemModel.isAvailable else {
-        throw NSError(
-          domain: "SpendPauseAI",
-          code: 1001,
-          userInfo: [NSLocalizedDescriptionKey: "Apple Foundation Models unavailable on this device"]
-        )
-      }
-      let session = ai.generativeModelSession(model: systemModel)
-      let prompt = """
-      Extract private receipt fields on-device.
-      Return ONLY valid JSON with keys: merchant, itemSummary, amountMinor (integer minor units, e.g. GH₵80 -> 8000), currency (3-letter ISO, default \(fallbackCurrency)), suggestedCategory (Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Other), confidence (0..1).
-      Receipt text:
-      \(combinedText.prefix(1200))
-      """
-      let response = try await session.respond(to: prompt)
-      let modelVersion = response.rawResponse.modelVersion ?? ""
-      let isVerifiedLocal = modelVersion == Self.appleOnDeviceModelId
-      let parsed = extractJson(from: response.content)
-
+    if combinedText.isEmpty {
       return [
-        "merchant": (parsed?["merchant"] as? String) ?? "Receipt",
-        "itemSummary": (parsed?["itemSummary"] as? String) ?? "",
-        "amountMinor": (parsed?["amountMinor"] as? Int) ?? 0,
-        "currency": (parsed?["currency"] as? String) ?? fallbackCurrency,
-        "suggestedCategory": (parsed?["suggestedCategory"] as? String) ?? "Other",
-        "confidence": (parsed?["confidence"] as? Double) ?? 0.85,
-        "inferenceSource": isVerifiedLocal ? "ON_DEVICE" : "MANUAL",
-        "modelName": isVerifiedLocal ? modelVersion : NSNull(),
+        "extractedText": "",
+        "inferenceSource": "MANUAL",
+        "statusNote": "No readable text found in image. Enter details manually.",
       ]
     }
-    #endif
 
-    throw NSError(
-      domain: "SpendPauseAI",
-      code: 1002,
-      userInfo: [NSLocalizedDescriptionKey: "FirebaseAILogic / Apple Foundation Models requires iOS 26+"]
-    )
+    let prompt = """
+    Extract private receipt or payment alert fields on-device.
+    Return ONLY valid JSON with keys: isReceipt (boolean: false if the text is unrelated to a receipt, invoice, bill, or payment alert), merchant, itemSummary, essentialSummary (one concise sentence summarizing ONLY the essential transaction details like "Debit Alert: GHS 80.00 spent at Makola Fresh Mart on 2026-11-21 via Bank Card. Ref: TXN-882104.", omitting phone status bar, balances, and UI clutter), amountMinor (integer minor units, e.g. GH₵80.00 -> 8000, $12.50 -> 1250), currency (3-letter ISO, default \(fallbackCurrency)), suggestedCategory (Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Income|Refund|Other), confidence (0..1).
+    Receipt text:
+    \(combinedText.prefix(1200))
+    """
+
+    if let llmResult = try? await runOnDevicePrompt(prompt),
+       let parsed = extractJson(from: llmResult.content) {
+      let isVerifiedLocal = llmResult.modelVersion == Self.appleOnDeviceModelId
+      return [
+        "isReceipt": (parsed["isReceipt"] as? Bool) ?? true,
+        "merchant": (parsed["merchant"] as? String) ?? "",
+        "itemSummary": (parsed["itemSummary"] as? String) ?? "",
+        "essentialSummary": (parsed["essentialSummary"] as? String) ?? "",
+        "amountMinor": (parsed["amountMinor"] as? Int) ?? 0,
+        "currency": (parsed["currency"] as? String) ?? fallbackCurrency,
+        "suggestedCategory": (parsed["suggestedCategory"] as? String) ?? "Other",
+        "confidence": (parsed["confidence"] as? Double) ?? 0.85,
+        "extractedText": combinedText,
+        "inferenceSource": isVerifiedLocal ? "ON_DEVICE" : "MANUAL",
+        "modelName": isVerifiedLocal ? llmResult.modelVersion : NSNull(),
+      ]
+    }
+
+    // Preserve Apple Vision OCR text so Flutter's deterministic parser can pre-fill fields locally.
+    return [
+      "extractedText": combinedText,
+      "inferenceSource": "MANUAL",
+      "statusNote": "Text read on-device with Apple Vision. Review the extracted fields before confirming.",
+    ]
   }
 
   func checkPurchaseHybrid(
@@ -148,13 +202,24 @@ final class SpendPauseAiAdapter {
     imagePath: String?,
     allowCloudFallback: Bool
   ) async throws -> [String: Any] {
-    var summary = visibleSummaryText
+    var summary = visibleSummaryText.trimmingCharacters(in: .whitespacesAndNewlines)
     let hasImage = !(imagePath ?? "").isEmpty
     if let path = imagePath, !path.isEmpty {
-      if let ocrText = await recognizeTextOnDevice(imagePath: path), !ocrText.isEmpty {
+      if let ocrText = await recognizeTextOnDevice(imagePath: path)?
+        .trimmingCharacters(in: .whitespacesAndNewlines), !ocrText.isEmpty {
         summary = summary.isEmpty ? ocrText : "\(summary)\n\(ocrText)"
       }
     }
+
+    let prompt = """
+    Extract purchase check fields as JSON only:
+    {"productTitle": string, "merchantName": string, "amountMinor": integer or null, "currency": string, "suggestedCategory": "Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Other", "confidence": 0.0..1.0}
+    Merchant: \(merchantName)
+    Product: \(productTitle)
+    Currency hint: \(currency)
+    Summary:
+    \(summary.prefix(800))
+    """
 
     #if canImport(FirebaseAILogic)
     if #available(iOS 26.0, *) {
@@ -170,16 +235,6 @@ final class SpendPauseAiAdapter {
       } else {
         session = ai.generativeModelSession(model: systemModel)
       }
-
-      let prompt = """
-      Extract purchase check fields as JSON only:
-      {"productTitle": string, "merchantName": string, "amountMinor": integer or null, "currency": string, "suggestedCategory": "Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Other", "confidence": 0.0..1.0}
-      Merchant: \(merchantName)
-      Product: \(productTitle)
-      Currency hint: \(currency)
-      Summary:
-      \(summary.prefix(800))
-      """
 
       let response = try await session.respond(to: prompt)
       let modelVersion = response.rawResponse.modelVersion ?? ""
@@ -200,16 +255,49 @@ final class SpendPauseAiAdapter {
         "currency": (parsed?["currency"] as? String) ?? currency,
         "suggestedCategory": (parsed?["suggestedCategory"] as? String) ?? "Shopping",
         "confidence": (parsed?["confidence"] as? Double) ?? 0.85,
+        "extractedText": summary,
         "inferenceSource": sourceWire,
         "modelName": modelVersion.isEmpty ? NSNull() : modelVersion,
       ]
     }
     #endif
 
+    if let llmResult = try? await runOnDevicePrompt(prompt),
+       let parsed = extractJson(from: llmResult.content) {
+      let isVerifiedLocal = llmResult.modelVersion == Self.appleOnDeviceModelId
+      return [
+        "productTitle": (parsed["productTitle"] as? String) ?? productTitle,
+        "merchantName": (parsed["merchantName"] as? String) ?? merchantName,
+        "amountMinor": parsed["amountMinor"] ?? NSNull(),
+        "currency": (parsed["currency"] as? String) ?? currency,
+        "suggestedCategory": (parsed["suggestedCategory"] as? String) ?? "Shopping",
+        "confidence": (parsed["confidence"] as? Double) ?? 0.85,
+        "extractedText": summary,
+        "inferenceSource": isVerifiedLocal ? "ON_DEVICE" : "MANUAL",
+        "modelName": isVerifiedLocal ? llmResult.modelVersion : NSNull(),
+      ]
+    }
+
+    // If an image was provided (local-only) or cloud fallback is disabled, return OCR text for local parsing.
+    if hasImage || !allowCloudFallback {
+      return [
+        "productTitle": productTitle,
+        "merchantName": merchantName,
+        "amountMinor": NSNull(),
+        "currency": currency,
+        "suggestedCategory": "Shopping",
+        "confidence": 0.5,
+        "extractedText": summary,
+        "inferenceSource": "MANUAL",
+        "modelName": NSNull(),
+      ]
+    }
+
+    // Text-only with allowCloudFallback=true: let Dart FirebaseAI fallback handle cloud inference.
     throw NSError(
       domain: "SpendPauseAI",
       code: 1003,
-      userInfo: [NSLocalizedDescriptionKey: "FirebaseAILogic hybrid session unavailable on this OS version"]
+      userInfo: [NSLocalizedDescriptionKey: "On-device model unavailable; delegating sanitized text check to Dart cloud fallback"]
     )
   }
 
@@ -303,22 +391,18 @@ final class SpendPauseAiAdapter {
 
       case "interpretPrivateReceiptLocalOnly":
         let args = call.arguments as? [String: Any] ?? [:]
-        Task {
-          do {
-            let data = try await self.aiAdapter.interpretPrivateReceiptLocalOnly(
-              rawText: args["rawText"] as? String,
-              imagePath: args["imagePath"] as? String,
-              fallbackCurrency: (args["fallbackCurrency"] as? String) ?? "GHS"
-            )
-            result(data)
-          } catch {
-            result(FlutterError(code: "LOCAL_RECEIPT_ERROR", message: error.localizedDescription, details: nil))
-          }
+        Task { @MainActor in
+          let data = await self.aiAdapter.interpretPrivateReceiptLocalOnly(
+            rawText: args["rawText"] as? String,
+            imagePath: args["imagePath"] as? String,
+            fallbackCurrency: (args["fallbackCurrency"] as? String) ?? "GHS"
+          )
+          result(data)
         }
 
       case "checkPurchaseHybrid":
         let args = call.arguments as? [String: Any] ?? [:]
-        Task {
+        Task { @MainActor in
           do {
             let data = try await self.aiAdapter.checkPurchaseHybrid(
               merchantName: (args["merchantName"] as? String) ?? "Store",
@@ -336,7 +420,7 @@ final class SpendPauseAiAdapter {
 
       case "findCheaperOptionsGrounded":
         let args = call.arguments as? [String: Any] ?? [:]
-        Task {
+        Task { @MainActor in
           do {
             let data = try await self.aiAdapter.findCheaperOptionsGrounded(
               productTitle: (args["productTitle"] as? String) ?? "",

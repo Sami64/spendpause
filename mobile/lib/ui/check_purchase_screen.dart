@@ -63,37 +63,46 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
       fallbackCurrency: widget.controller.primaryCurrency,
     );
 
-    final res = await widget.controller.runPurchaseCheck(
-      merchantName: _merchantCtrl.text.trim().isEmpty
-          ? 'Store'
-          : _merchantCtrl.text.trim(),
-      productTitle: _productCtrl.text.trim().isEmpty
-          ? 'Purchase check'
-          : _productCtrl.text.trim(),
-      visibleSummaryText: _summaryCtrl.text.trim().isEmpty
-          ? '${_productCtrl.text} ${_manualTotalCtrl.text}'
-          : _summaryCtrl.text.trim(),
-      currency: parsedManual?.currency ?? widget.controller.primaryCurrency,
-      totalMinor: parsedManual?.amountMinor,
-      imagePath: _imagePath,
-    );
+    try {
+      final res = await widget.controller.runPurchaseCheck(
+        merchantName: _merchantCtrl.text.trim().isEmpty
+            ? 'Store'
+            : _merchantCtrl.text.trim(),
+        productTitle: _productCtrl.text.trim().isEmpty
+            ? 'Purchase check'
+            : _productCtrl.text.trim(),
+        visibleSummaryText: _summaryCtrl.text.trim().isEmpty
+            ? '${_productCtrl.text} ${_manualTotalCtrl.text}'
+            : _summaryCtrl.text.trim(),
+        currency: parsedManual?.currency ?? widget.controller.primaryCurrency,
+        totalMinor: parsedManual?.amountMinor,
+        imagePath: _imagePath,
+      );
 
-    setState(() {
-      _result = res;
-      if (res.extractedText != null && res.extractedText!.isNotEmpty) {
-        _summaryCtrl.text = res.extractedText!;
-      }
-      if (_productCtrl.text.trim().isEmpty &&
-          res.productTitle.isNotEmpty &&
-          res.productTitle != 'Purchase check' &&
-          res.productTitle != 'Receipt entry') {
-        _productCtrl.text = res.productTitle;
-      }
-      if (res.amountMinor != null) {
-        _manualTotalCtrl.text = (res.amountMinor! / 100).toStringAsFixed(2);
-      }
-      _checking = false;
-    });
+      if (!mounted) return;
+      setState(() {
+        _result = res;
+        if (res.extractedText != null && res.extractedText!.isNotEmpty) {
+          _summaryCtrl.text = res.extractedText!;
+        }
+        if (_productCtrl.text.trim().isEmpty &&
+            res.productTitle.isNotEmpty &&
+            res.productTitle != 'Purchase check' &&
+            res.productTitle != 'Receipt entry') {
+          _productCtrl.text = res.productTitle;
+        }
+        if (res.amountMinor != null) {
+          _manualTotalCtrl.text = (res.amountMinor! / 100).toStringAsFixed(2);
+        }
+        _checking = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _checking = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not analyze purchase ($e). Enter the total manually.')),
+      );
+    }
   }
 
   Future<void> _findCheaperOption() async {
@@ -285,6 +294,28 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
                       ],
                     ),
                     const SizedBox(height: 8),
+                    if (res.errorMessage != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        margin: const EdgeInsets.only(bottom: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.red.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.error_outline, color: Colors.red.shade700, size: 18),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                res.errorMessage!,
+                                style: TextStyle(color: Colors.red.shade800, fontWeight: FontWeight.w500),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     if (projectedAfterPurchase != null)
                       Text(
                         '${Money.format(projectedAfterPurchase, currency: currency)} after purchase',
