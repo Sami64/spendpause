@@ -1,5 +1,6 @@
-import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoIcons, CupertinoTabBar;
+import 'dart:ui';
+
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -196,6 +197,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     };
     final content = SafeArea(
       top: false,
+      bottom: _tabIndex != 3,
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 680),
@@ -215,6 +217,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     );
     final expanded = MediaQuery.sizeOf(context).width >= 760;
     return Scaffold(
+      extendBody: !expanded,
       appBar: AppBar(
         title: const SpendWordmark(),
         centerTitle: false,
@@ -251,96 +254,210 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           : content,
       bottomNavigationBar: expanded
           ? null
-          : _FloatingTabDock(
-              child: isApple
-                  ? CupertinoTabBar(
-                      border: const Border(),
-                      height: 60,
-                      currentIndex: _tabIndex,
-                      onTap: _selectTab,
-                      backgroundColor: scheme.surface,
-                      activeColor: scheme.primary,
-                      inactiveColor: scheme.onSurfaceVariant,
-                      items: [
-                        for (var i = 0; i < _labels.length; i++)
-                          BottomNavigationBarItem(
-                            icon: Icon(_iosIcons[i]),
-                            label: _labels[i],
-                          ),
-                      ],
-                    )
-                  : NavigationBar(
-                      selectedIndex: _tabIndex,
-                      onDestinationSelected: _selectTab,
-                      labelBehavior: largeLabels
-                          ? NavigationDestinationLabelBehavior.onlyShowSelected
-                          : NavigationDestinationLabelBehavior.alwaysShow,
-                      destinations: [
-                        for (var i = 0; i < _labels.length; i++)
-                          NavigationDestination(
-                            icon: Icon(_icons[i]),
-                            selectedIcon: Icon(
-                              _selectedIcons[i],
-                              color: scheme.primary,
-                            ),
-                            label: _labels[i],
-                          ),
-                      ],
-                    ),
+          : _FrostedBottomNavBar(
+              selectedIndex: _tabIndex,
+              labels: _labels,
+              icons: _icons,
+              selectedIcons: _selectedIcons,
+              iosIcons: _iosIcons,
+              isApple: isApple,
+              compactLabels: largeLabels,
+              onSelect: _selectTab,
             ),
     );
   }
 
   void _selectTab(int index) {
     if (index == _tabIndex) return;
-    if (Theme.of(context).platform == TargetPlatform.iOS) {
-      HapticFeedback.selectionClick();
-    }
+    HapticFeedback.selectionClick();
     setState(() => _tabIndex = index);
   }
 }
 
-class _FloatingTabDock extends StatelessWidget {
-  const _FloatingTabDock({required this.child});
+class _FrostedBottomNavBar extends StatelessWidget {
+  const _FrostedBottomNavBar({
+    required this.selectedIndex,
+    required this.labels,
+    required this.icons,
+    required this.selectedIcons,
+    required this.iosIcons,
+    required this.isApple,
+    required this.compactLabels,
+    required this.onSelect,
+  });
 
-  final Widget child;
+  final int selectedIndex;
+  final List<String> labels;
+  final List<IconData> icons;
+  final List<IconData> selectedIcons;
+  final List<IconData> iosIcons;
+  final bool isApple;
+  final bool compactLabels;
+  final ValueChanged<int> onSelect;
+
+  static const _iosSelectedIcons = [
+    CupertinoIcons.house_fill,
+    CupertinoIcons.list_bullet,
+    CupertinoIcons.calendar,
+    CupertinoIcons.pause_circle_fill,
+    CupertinoIcons.chart_bar_fill,
+  ];
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final border = BorderRadius.circular(26);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final dark = scheme.brightness == Brightness.dark;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final barBg = (dark ? const Color(0xFF0B1410) : scheme.surface).withValues(
+      alpha: dark ? 0.78 : 0.86,
+    );
+    final hairline = dark
+        ? const Color.fromRGBO(167, 243, 208, 0.12)
+        : scheme.outlineVariant;
+    final activeColor = dark ? const Color(0xFF6EE7B7) : scheme.primary;
+    final inactiveColor = dark
+        ? const Color(0xFF94A89E)
+        : scheme.onSurfaceVariant;
 
-    return SafeArea(
-      top: false,
-      minimum: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-      child: Padding(
-        padding: const EdgeInsets.only(top: 5, bottom: 5),
-        child: Center(
-          heightFactor: 1,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 478),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: scheme.surface,
-                borderRadius: border,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: dark ? .32 : .12),
-                    blurRadius: 18,
-                    offset: const Offset(0, 5),
-                  ),
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: barBg,
+            border: Border(top: BorderSide(color: hairline, width: 1)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 62),
+              child: Row(
+                children: [
+                  for (var i = 0; i < labels.length; i++)
+                    Expanded(
+                      child: _FrostedNavItem(
+                        label: labels[i],
+                        icon: isApple ? iosIcons[i] : icons[i],
+                        selectedIcon: isApple
+                            ? _iosSelectedIcons[i]
+                            : selectedIcons[i],
+                        selected: i == selectedIndex,
+                        activeColor: activeColor,
+                        inactiveColor: inactiveColor,
+                        showLabel: !compactLabels || i == selectedIndex,
+                        reduceMotion: reduceMotion,
+                        onTap: () => onSelect(i),
+                      ),
+                    ),
                 ],
               ),
-              child: DecoratedBox(
-                position: DecorationPosition.foreground,
-                decoration: BoxDecoration(
-                  borderRadius: border,
-                  border: Border.all(color: scheme.outlineVariant),
-                ),
-                child: ClipRRect(borderRadius: border, child: child),
-              ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FrostedNavItem extends StatelessWidget {
+  const _FrostedNavItem({
+    required this.label,
+    required this.icon,
+    required this.selectedIcon,
+    required this.selected,
+    required this.activeColor,
+    required this.inactiveColor,
+    required this.showLabel,
+    required this.reduceMotion,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
+  final bool selected;
+  final Color activeColor;
+  final Color inactiveColor;
+  final bool showLabel;
+  final bool reduceMotion;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? activeColor : inactiveColor;
+    return Semantics(
+      selected: selected,
+      button: true,
+      label: label,
+      child: InkWell(
+        onTap: onTap,
+        splashColor: activeColor.withValues(alpha: 0.12),
+        highlightColor: Colors.transparent,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AnimatedSwitcher(
+                duration: reduceMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 200),
+                switchInCurve: Curves.easeOutCubic,
+                transitionBuilder: (child, anim) => ScaleTransition(
+                  scale: Tween<double>(begin: 0.86, end: 1.0).animate(anim),
+                  child: FadeTransition(opacity: anim, child: child),
+                ),
+                child: Icon(
+                  selected ? selectedIcon : icon,
+                  key: ValueKey((label, selected)),
+                  size: 22,
+                  color: color,
+                ),
+              ),
+              if (showLabel) ...[
+                const SizedBox(height: 3),
+                AnimatedDefaultTextStyle(
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    letterSpacing: selected ? -0.1 : 0.0,
+                    color: color,
+                  ),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 3),
+              AnimatedContainer(
+                duration: reduceMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                width: selected ? 5 : 0,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: selected ? activeColor : Colors.transparent,
+                  borderRadius: BorderRadius.circular(99),
+                  boxShadow: selected
+                      ? [
+                          BoxShadow(
+                            color: activeColor.withValues(alpha: 0.7),
+                            blurRadius: 8,
+                            spreadRadius: 0.5,
+                          ),
+                        ]
+                      : null,
+                ),
+              ),
+            ],
           ),
         ),
       ),
