@@ -173,12 +173,13 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
               'No readable text found in this image. Please upload a clear receipt or alert screenshot, or enter the details manually.';
           finalMerchant = '';
           displaySnippet = null;
-        } else if (hasImage &&
+        } else if ((hasImage || sourceChannel == 'share') &&
             amount <= 0 &&
             (isReceiptFlag == false ||
                 !looksLikeReceiptOrTransaction(textToParse ?? ''))) {
-          errorMessage =
-              'This screenshot does not look like a receipt or payment alert. Please upload a receipt/alert screenshot or enter the transaction manually.';
+          errorMessage = hasImage
+              ? 'This screenshot does not look like a receipt or payment alert. Please upload a receipt/alert screenshot or enter the transaction manually.'
+              : 'This shared content does not look like a receipt or payment alert. Share a clear receipt/alert screenshot or enter the transaction manually.';
           finalMerchant = '';
           displaySnippet = null;
         } else {
@@ -189,9 +190,11 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
             errorMessage = 'Paste receipt/alert text or import a screenshot first.';
           }
           final nativeSummary = (nativeRes['essentialSummary'] as String?)?.trim();
+          final shouldSummarize =
+              hasImage || (sourceChannel == 'share' && (textToParse?.contains('\n') ?? false));
           displaySnippet = (nativeSummary != null && nativeSummary.isNotEmpty)
               ? nativeSummary
-              : (hasImage
+              : (shouldSummarize
                   ? summarizeEssentialReceiptText(
                       rawOcrText: textToParse,
                       merchant: finalMerchant,

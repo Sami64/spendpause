@@ -357,6 +357,8 @@ final class SpendPauseAiAdapter {
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let aiAdapter = SpendPauseAiAdapter()
+  private var pendingSharedText: String?
+  private var pendingSharedImagePath: String?
 
   override func application(
     _ application: UIApplication,
@@ -371,6 +373,50 @@ final class SpendPauseAiAdapter {
     }
     #endif
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  override func application(
+    _ app: UIApplication,
+    open url: URL,
+    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+  ) -> Bool {
+    if handleIncomingShareURL(url) {
+      return true
+    }
+    return super.application(app, open: url, options: options)
+  }
+
+  @discardableResult
+  func handleIncomingShareURL(_ url: URL) -> Bool {
+    guard url.scheme?.lowercased() == "spendpause",
+          url.host?.lowercased() == "share",
+          let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+      return false
+    }
+    let items = components.queryItems ?? []
+    let imagePath = items.first(where: { $0.name == "imagePath" })?.value
+    let text = items.first(where: { $0.name == "text" })?.value
+    let emptyImage = items.first(where: { $0.name == "emptyImage" })?.value == "1"
+
+    if let imagePath, !imagePath.isEmpty {
+      pendingSharedImagePath = imagePath
+    } else if emptyImage {
+      let tmpPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("empty_shared_receipt.png")
+      UIGraphicsBeginImageContextWithOptions(CGSize(width: 16, height: 16), true, 1.0)
+      UIColor.white.setFill()
+      UIRectFill(CGRect(x: 0, y: 0, width: 16, height: 16))
+      let blank = UIGraphicsGetImageFromCurrentImageContext()
+      UIGraphicsEndImageContext()
+      if let png = blank?.pngData() {
+        try? png.write(to: URL(fileURLWithPath: tmpPath))
+        pendingSharedImagePath = tmpPath
+      }
+    }
+
+    if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      pendingSharedText = text
+    }
+    return true
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -436,7 +482,13 @@ final class SpendPauseAiAdapter {
         }
 
       case "consumePendingSharedContent":
-        result(["text": NSNull(), "imagePath": NSNull()])
+        let payload: [String: Any] = [
+          "text": pendingSharedText ?? NSNull(),
+          "imagePath": pendingSharedImagePath ?? NSNull(),
+        ]
+        pendingSharedText = nil
+        pendingSharedImagePath = nil
+        result(payload)
 
       default:
         result(FlutterMethodNotImplemented)

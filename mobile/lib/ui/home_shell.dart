@@ -21,28 +21,49 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _tabIndex = 0;
+  bool _checkingShare = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkIncomingShare());
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkIncomingShare();
+    }
+  }
+
   Future<void> _checkIncomingShare() async {
-    final shared = await widget.controller.ai.consumePendingSharedContent();
-    if (shared == null || !mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => LogTransactionScreen(
-          controller: widget.controller,
-          initialSharedText: shared.text,
-          initialImagePath: shared.imagePath,
+    if (_checkingShare) return;
+    _checkingShare = true;
+    try {
+      final shared = await widget.controller.ai.consumePendingSharedContent();
+      if (shared == null || !mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => LogTransactionScreen(
+            controller: widget.controller,
+            initialSharedText: shared.text,
+            initialImagePath: shared.imagePath,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _checkingShare = false;
+    }
   }
 
   Future<void> _showAddAccountDialog(BuildContext context) async {
