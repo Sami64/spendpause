@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/spendpause_controller.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
+import 'bill_limit_dialogs.dart';
 import 'local_ai_setup.dart';
 import 'receipt_import_prompt.dart';
 import 'setup_art.dart';
@@ -38,6 +39,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     for (final type in AccountType.values) type: TextEditingController(),
   };
   late final _balanceChanges = Listenable.merge(_balances.values);
+  final List<BillObligation> _initialBills = [];
+  final List<CategoryLimit> _initialLimits = [];
   String _currency = 'GHS';
   String? _error;
   _SetupStep _step = _SetupStep.welcome;
@@ -131,7 +134,67 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         );
       },
     );
-    if (mounted && currency != null) setState(() => _currency = currency);
+    if (mounted && currency != null) {
+      setState(() {
+        _currency = currency;
+        for (var i = 0; i < _initialBills.length; i++) {
+          _initialBills[i] = _initialBills[i].copyWith(currency: currency);
+        }
+        for (var i = 0; i < _initialLimits.length; i++) {
+          final existing = _initialLimits[i];
+          _initialLimits[i] = CategoryLimit(
+            id: existing.id,
+            category: existing.category,
+            period: existing.period,
+            limitMinor: existing.limitMinor,
+            currency: currency,
+          );
+        }
+      });
+    }
+  }
+
+  Future<void> _configureUpcomingBills() async {
+    final choice = await showSpendOptions<bool>(
+      context,
+      title: 'Upcoming bills',
+      options: const [
+        (value: true, label: 'Add bill', icon: Icons.add_rounded),
+        (value: false, label: 'None right now', icon: Icons.block_outlined),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    if (!choice) {
+      setState(() => _initialBills.clear());
+      return;
+    }
+    final bill = await showAddBillDialog(context, currency: _currency);
+    if (!mounted || bill == null) return;
+    setState(() => _initialBills.add(bill));
+  }
+
+  Future<void> _configureCategoryLimit() async {
+    if (_initialLimits.isNotEmpty) {
+      final choice = await showSpendOptions<bool>(
+        context,
+        title: 'Category limits',
+        options: const [
+          (value: true, label: 'Add limit', icon: Icons.add_rounded),
+          (value: false, label: 'None right now', icon: Icons.block_outlined),
+        ],
+      );
+      if (!mounted || choice == null) return;
+      if (!choice) {
+        setState(() => _initialLimits.clear());
+        return;
+      }
+    }
+    final limit = await showAddLimitDialog(context, currency: _currency);
+    if (!mounted || limit == null) return;
+    setState(() {
+      _initialLimits.removeWhere((item) => item.id == limit.id);
+      _initialLimits.add(limit);
+    });
   }
 
   Future<void> _importReceipt() async {
@@ -198,6 +261,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     try {
       await widget.controller.completeOnboarding(
         openingAccounts: accounts,
+        initialBills: _initialBills,
+        initialLimits: _initialLimits,
         currency: _currency,
       );
     } catch (_) {
@@ -483,15 +548,42 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     const SizedBox(height: 12),
     SpendGroup(
       children: [
-        SpendActionRow(
-          'Import a receipt (optional)',
-          Icons.receipt_long_outlined,
+        _CompactOptionalRow(
+          key: const Key('onboarding_bills_row'),
+          icon: Icons.event_note_outlined,
+          label: 'Upcoming bills',
+          valueText: _initialBills.isEmpty
+              ? 'None right now'
+              : '${_initialBills.length} ${_initialBills.length == 1 ? 'bill' : 'bills'} · ${Money.format(_initialBills.fold(0, (sum, b) => sum + b.amountMinor), currency: _currency)}',
+          onTap: (_saving || _importingReceipt)
+              ? null
+              : _configureUpcomingBills,
+        ),
+        _CompactOptionalRow(
+          key: const Key('onboarding_limits_row'),
+          icon: Icons.pie_chart_outline,
+          label: 'Category limits',
+          valueText: _initialLimits.isEmpty
+              ? 'No limits yet'
+              : _initialLimits
+                    .map(
+                      (limit) =>
+                          '${limit.category} ${Money.format(limit.limitMinor, currency: _currency)}',
+                    )
+                    .join(', '),
+          onTap: (_saving || _importingReceipt)
+              ? null
+              : _configureCategoryLimit,
+        ),
+        _CompactOptionalRow(
           key: const Key('onboarding_import_receipt_btn'),
-          detail: _importingReceipt
-              ? 'Reading receipt…'
+          icon: Icons.receipt_long_outlined,
+          label: 'Import a receipt (optional)',
+          valueText: _importingReceipt
+              ? 'Reading…'
               : widget.controller.pendingDrafts.isNotEmpty
-              ? '${widget.controller.pendingDrafts.length} ${widget.controller.pendingDrafts.length == 1 ? 'draft' : 'drafts'} queued for review on Home'
-              : 'Scan, screenshot, or paste an SMS or email receipt.',
+              ? '${widget.controller.pendingDrafts.length} draft queued for review on Home'
+              : 'Optional',
           onTap: (_saving || _importingReceipt) ? null : _importReceipt,
         ),
       ],
@@ -724,4 +816,53 @@ class _SetupAuthDialogState extends State<_SetupAuthDialog> {
       ],
     ),
   );
+}
+
+class _CompactOptionalRow extends StatelessWidget {
+  const _CompactOptionalRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.valueText,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final String valueText;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      dense: true,
+      minTileHeight: 44,
+      enabled: onTap != null,
+      leading: Icon(icon, size: 20, color: onTap == null ? null : scheme.primary),
+      title: Text(label),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 140),
+            child: Text(
+              valueText,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Icon(
+            Icons.chevron_right_rounded,
+            color: scheme.onSurfaceVariant,
+            size: 18,
+          ),
+        ],
+      ),
+      onTap: onTap,
+    );
+  }
 }

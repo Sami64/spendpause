@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/spendpause_controller.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
+import 'bill_limit_dialogs.dart';
 import 'spend_style.dart';
 
 class BillsLimitsScreen extends StatelessWidget {
@@ -11,87 +12,13 @@ class BillsLimitsScreen extends StatelessWidget {
   final SpendPauseController controller;
 
   Future<void> _showAddBillDialog(BuildContext context) async {
-    final titleCtrl = TextEditingController();
-    final amountCtrl = TextEditingController();
-    var dueDate = DateTime.now().add(const Duration(days: 7));
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          scrollable: true,
-          title: const Text('Add bill'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: titleCtrl,
-                decoration: const InputDecoration(labelText: 'Bill name'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: amountCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: 'Amount (${controller.primaryCurrency})',
-                ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Due ${MaterialLocalizations.of(ctx).formatShortMonthDay(dueDate.toLocal())}',
-                  ),
-                  TextButton(
-                    onPressed: () async {
-                      final picked = await showDatePicker(
-                        context: ctx,
-                        initialDate: dueDate,
-                        firstDate: DateTime.now().subtract(
-                          const Duration(days: 30),
-                        ),
-                        lastDate: DateTime.now().add(const Duration(days: 365)),
-                      );
-                      if (picked != null) setModalState(() => dueDate = picked);
-                    },
-                    child: const Text('Change date'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                final parsed = Money.parse(
-                  amountCtrl.text,
-                  fallbackCurrency: controller.primaryCurrency,
-                );
-                if (parsed == null || titleCtrl.text.trim().isEmpty) return;
-                await controller.saveBill(
-                  BillObligation(
-                    id: 'bill_${DateTime.now().microsecondsSinceEpoch}',
-                    title: titleCtrl.text.trim(),
-                    amountMinor: parsed.amountMinor,
-                    currency: parsed.currency,
-                    dueDate: dueDate,
-                  ),
-                );
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-              child: const Text('Save bill'),
-            ),
-          ],
-        ),
-      ),
+    final bill = await showAddBillDialog(
+      context,
+      currency: controller.primaryCurrency,
     );
+    if (bill != null) {
+      await controller.saveBill(bill);
+    }
   }
 
   Future<void> _showPayBillDialog(
@@ -150,98 +77,13 @@ class BillsLimitsScreen extends StatelessWidget {
   }
 
   Future<void> _showAddLimitDialog(BuildContext context) async {
-    var category = 'Shopping';
-    var period = BudgetPeriod.monthly;
-    final amountCtrl = TextEditingController();
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          scrollable: true,
-          title: const Text('Add limit'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                initialValue: category,
-                decoration: const InputDecoration(labelText: 'Category'),
-                items: const [
-                  DropdownMenuItem(value: 'Shopping', child: Text('Shopping')),
-                  DropdownMenuItem(
-                    value: 'Groceries',
-                    child: Text('Groceries'),
-                  ),
-                  DropdownMenuItem(value: 'Dining', child: Text('Dining')),
-                  DropdownMenuItem(
-                    value: 'Transport',
-                    child: Text('Transport'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'Entertainment',
-                    child: Text('Entertainment'),
-                  ),
-                  DropdownMenuItem(value: 'Health', child: Text('Health')),
-                ],
-                onChanged: (v) => setModalState(() => category = v ?? category),
-              ),
-              const SizedBox(height: 8),
-              DropdownButtonFormField<BudgetPeriod>(
-                initialValue: period,
-                decoration: const InputDecoration(labelText: 'Repeats'),
-                items: const [
-                  DropdownMenuItem(
-                    value: BudgetPeriod.monthly,
-                    child: Text('Monthly'),
-                  ),
-                  DropdownMenuItem(
-                    value: BudgetPeriod.weekly,
-                    child: Text('Weekly'),
-                  ),
-                ],
-                onChanged: (v) => setModalState(() => period = v ?? period),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: amountCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: 'Limit (${controller.primaryCurrency})',
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                final parsed = Money.parse(
-                  amountCtrl.text,
-                  fallbackCurrency: controller.primaryCurrency,
-                );
-                if (parsed == null || parsed.amountMinor <= 0) return;
-                await controller.saveCategoryLimit(
-                  CategoryLimit(
-                    id: 'lim_${category.toLowerCase()}_${period.name}',
-                    category: category,
-                    period: period,
-                    limitMinor: parsed.amountMinor,
-                    currency: parsed.currency,
-                  ),
-                );
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-              child: const Text('Save limit'),
-            ),
-          ],
-        ),
-      ),
+    final limit = await showAddLimitDialog(
+      context,
+      currency: controller.primaryCurrency,
     );
+    if (limit != null) {
+      await controller.saveCategoryLimit(limit);
+    }
   }
 
   Future<void> _showBudgetSettings(BuildContext context) =>
