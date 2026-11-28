@@ -11,11 +11,13 @@ class LogTransactionScreen extends StatefulWidget {
     required this.controller,
     this.initialSharedText,
     this.initialImagePath,
+    this.initialDraft,
   });
 
   final SpendPauseController controller;
   final String? initialSharedText;
   final String? initialImagePath;
+  final ReceiptDraft? initialDraft;
 
   @override
   State<LogTransactionScreen> createState() => _LogTransactionScreenState();
@@ -56,7 +58,9 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
     if (widget.controller.accounts.isNotEmpty) {
       _selectedAccountId = widget.controller.accounts.first.id;
     }
-    if (widget.initialSharedText != null || widget.initialImagePath != null) {
+    if (widget.initialDraft != null) {
+      _applyDraftToForm(widget.initialDraft!);
+    } else if (widget.initialSharedText != null || widget.initialImagePath != null) {
       _pasteCtrl.text = widget.initialSharedText ?? '';
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _interpretDraft(
@@ -66,6 +70,47 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
         );
       });
     }
+  }
+
+  void _applyDraftToForm(ReceiptDraft draft, {String? imagePath}) {
+    final dup = draft.errorMessage == null
+        ? widget.controller.findDuplicateForDraft(draft)
+        : null;
+
+    if (draft.errorMessage != null && draft.amountMinor <= 0) {
+      _activeDraft = draft.rawSnippet != null ? draft : null;
+      _duplicateMatch = null;
+      if (draft.rawSnippet != null && draft.rawSnippet!.isNotEmpty) {
+        _pasteCtrl.text = draft.rawSnippet!;
+      } else if (imagePath != null) {
+        _pasteCtrl.clear();
+      }
+      _merchantCtrl.text = draft.merchant;
+      _amountCtrl.clear();
+      _statusMessage = draft.errorMessage;
+      _statusIsError = true;
+      return;
+    }
+
+    _activeDraft = draft;
+    _duplicateMatch = dup;
+    if (draft.rawSnippet != null && draft.rawSnippet!.isNotEmpty) {
+      _pasteCtrl.text = draft.rawSnippet!;
+    }
+    _merchantCtrl.text = draft.merchant;
+    _amountCtrl.text =
+        draft.amountMinor > 0 ? (draft.amountMinor / 100).toStringAsFixed(2) : '';
+    _currency = draft.currency;
+    _category = _categories.contains(draft.suggestedCategory)
+        ? draft.suggestedCategory
+        : 'Other';
+    if (draft.accountId != null &&
+        widget.controller.accounts.any((a) => a.id == draft.accountId)) {
+      _selectedAccountId = draft.accountId;
+    }
+    _statusMessage = draft.errorMessage ??
+        (draft.itemSummary.isNotEmpty ? draft.itemSummary : null);
+    _statusIsError = draft.errorMessage != null;
   }
 
   @override
@@ -118,42 +163,9 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
         imagePath: imagePath,
       );
 
-      final dup = draft.errorMessage == null
-          ? widget.controller.findDuplicateForDraft(draft)
-          : null;
-
       if (!mounted) return;
       setState(() {
-        if (draft.errorMessage != null && draft.amountMinor <= 0) {
-          _activeDraft = draft.rawSnippet != null ? draft : null;
-          _duplicateMatch = null;
-          if (draft.rawSnippet != null && draft.rawSnippet!.isNotEmpty) {
-            _pasteCtrl.text = draft.rawSnippet!;
-          } else if (imagePath != null) {
-            _pasteCtrl.clear();
-          }
-          _merchantCtrl.text = draft.merchant;
-          _amountCtrl.clear();
-          _statusMessage = draft.errorMessage;
-          _statusIsError = true;
-        } else {
-          _activeDraft = draft;
-          _duplicateMatch = dup;
-          if (draft.rawSnippet != null && draft.rawSnippet!.isNotEmpty) {
-            _pasteCtrl.text = draft.rawSnippet!;
-          }
-          _merchantCtrl.text = draft.merchant;
-          _amountCtrl.text = draft.amountMinor > 0
-              ? (draft.amountMinor / 100).toStringAsFixed(2)
-              : '';
-          _currency = draft.currency;
-          _category = _categories.contains(draft.suggestedCategory)
-              ? draft.suggestedCategory
-              : 'Other';
-          _statusMessage = draft.errorMessage ??
-              (draft.itemSummary.isNotEmpty ? draft.itemSummary : null);
-          _statusIsError = draft.errorMessage != null;
-        }
+        _applyDraftToForm(draft, imagePath: imagePath);
         _processing = false;
       });
     } catch (e) {
@@ -180,7 +192,7 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
         ? 'Manual transaction'
         : _merchantCtrl.text.trim();
 
-    if (_activeDraft != null && _entryType == TransactionType.expense) {
+    if (_activeDraft != null) {
       final editedDraft = _activeDraft!.copyWith(
         merchant: merchant,
         amountMinor: parsed.amountMinor,
@@ -191,6 +203,7 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
       await widget.controller.confirmReceiptDraft(
         draft: editedDraft,
         selectedAccountId: _selectedAccountId,
+        type: _entryType,
       );
     } else {
       await widget.controller.saveTransaction(
@@ -439,6 +452,17 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
             onPressed: _confirmPayment,
             child: const Text('Confirm payment'),
           ),
+          if (widget.initialDraft != null) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              key: const Key('discard_active_draft_btn'),
+              onPressed: () async {
+                await widget.controller.discardReceiptDraft(widget.initialDraft!.id);
+                if (context.mounted) Navigator.pop(context, false);
+              },
+              child: const Text('Discard pending draft'),
+            ),
+          ],
           const SizedBox(height: 14),
           // Visible provenance badge at the bottom of the mobile draft
           Center(

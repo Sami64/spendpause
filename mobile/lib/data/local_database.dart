@@ -208,6 +208,10 @@ class SpendPauseLocalDatabase {
     );
   }
 
+  Future<void> deleteDraft(String id) async {
+    await _db.delete('receipt_drafts', where: 'id = ?', whereArgs: [id]);
+  }
+
   /// Atomically confirms a draft once (idempotent by draft id).
   Future<TransactionRecord?> confirmDraftAtomically({
     required ReceiptDraft draft,

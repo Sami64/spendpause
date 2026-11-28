@@ -7,6 +7,7 @@ import 'bills_limits_screen.dart';
 import 'check_purchase_screen.dart';
 import 'log_transaction_screen.dart';
 import 'paused_items_screen.dart';
+import 'pending_drafts_section.dart';
 import 'review_screen.dart';
 import 'settings_pairing_screen.dart';
 import 'transactions_screen.dart';
@@ -294,6 +295,10 @@ class _HomeDashboardTab extends StatelessWidget {
             ),
           ),
         ),
+        if (controller.pendingDrafts.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          PendingDraftsSection(controller: controller),
+        ],
         if (limits.isNotEmpty) ...[
           const SizedBox(height: 16),
           Text(

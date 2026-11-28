@@ -232,10 +232,11 @@ class SpendPauseController extends ChangeNotifier {
   Future<TransactionRecord?> confirmReceiptDraft({
     required ReceiptDraft draft,
     String? selectedAccountId,
+    TransactionType type = TransactionType.expense,
   }) async {
     final tx = TransactionRecord(
       id: 'tx_from_${draft.id}',
-      type: TransactionType.expense,
+      type: type,
       amountMinor: draft.amountMinor,
       currency: draft.currency,
       merchant: draft.merchant,
@@ -256,6 +257,11 @@ class SpendPauseController extends ChangeNotifier {
     await load();
     await maybeSyncBudgetSummary();
     return confirmed;
+  }
+
+  Future<void> discardReceiptDraft(String draftId) async {
+    await db.deleteDraft(draftId);
+    await load();
   }
 
   Future<void> attachDuplicateReceipt({

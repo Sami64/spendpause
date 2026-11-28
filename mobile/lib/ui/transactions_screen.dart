@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/spendpause_controller.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
+import 'pending_drafts_section.dart';
 
 class TransactionsScreen extends StatelessWidget {
   const TransactionsScreen({super.key, required this.controller});
@@ -280,6 +281,10 @@ class TransactionsScreen extends StatelessWidget {
             ),
           ],
         ),
+        if (controller.pendingDrafts.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          PendingDraftsSection(controller: controller),
+        ],
         const SizedBox(height: 16),
         if (txs.isEmpty)
           const Card(
