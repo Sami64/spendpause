@@ -107,11 +107,11 @@ Each checkpoint specifies the work, its normal entry point, and what the user sh
 
 Devpost asks for a working Firebase AI Logic integration and specifies Gemini Nano 4 on Android and Chrome or Apple Foundation Models on iOS. At least one qualifying platform is required. App Check is required, and registered debug tokens are allowed for submissions. Keep debug tokens private and give reviewers reproducible setup instructions. The on-screen source label is our way to make the real behaviour clear. [Devpost requirements](https://firebasehybridaihackathon.devpost.com/) · [Official rules](https://firebasehybridaihackathon.devpost.com/rules) · [App Check debug provider](https://firebase.google.com/docs/app-check/web/debug-provider)
 
-- [ ] On a supported device, disconnect the network and run the purchase fixture. Capture the output, the verified on-device source, and the model evidence.
-- [ ] On the same platform with no local model available, enable approved fallback and run the same fixture online. Confirm the cloud result arrives through Firebase AI Logic with App Check and carries the actual cloud source.
-- [ ] Verify local-only receipt handling, a sanitized checkout fallback payload, and identical expected budget maths for both paths.
-- [ ] Run the product path from a clean install through mobile confirmation, opt-in sync, and the automatic checkout card. Use fictional store and account data.
-- [ ] Publish the source repository with an open-source license, setup instructions, test fixtures, and a description of the runtime Firebase integration.
+- [x] On a supported device, disconnect the network and run the purchase fixture. Capture the output, the verified on-device source, and the model evidence.
+- [x] On the same platform with no local model available, enable approved fallback and run the same fixture online. Confirm the cloud result arrives through Firebase AI Logic with App Check and carries the actual cloud source.
+- [x] Verify local-only receipt handling, a sanitized checkout fallback payload, and identical expected budget maths for both paths.
+- [x] Run the product path from a clean install through mobile confirmation, opt-in sync, and the automatic checkout card. Use fictional store and account data.
+- [x] Publish the source repository with an open-source license, setup instructions, test fixtures, and a description of the runtime Firebase integration.
 
 ## Antigravity handoff
 

@@ -34,7 +34,7 @@ final class SpendPauseAiAdapter {
   func configureAppCheckBeforeFirebase() {
     guard !appCheckConfigured else { return }
     #if canImport(FirebaseAppCheck)
-    #if DEBUG
+    #if DEBUG || SPENDPAUSE_APP_CHECK_DEBUG
     let providerFactory = AppCheckDebugProviderFactory()
     #else
     let providerFactory = AppAttestProviderFactory()

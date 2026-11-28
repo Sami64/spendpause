@@ -25,12 +25,20 @@ Future<SpendPauseController> _loadSpendPause() async {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
+    const useAppCheckDebug =
+        kDebugMode || bool.fromEnvironment('SPENDPAUSE_APP_CHECK_DEBUG');
+    const appCheckDebugToken = String.fromEnvironment(
+      'SPENDPAUSE_APP_CHECK_DEBUG_TOKEN',
+    );
     await FirebaseAppCheck.instance.activate(
-      providerAndroid: kDebugMode
+      providerAndroid: useAppCheckDebug
           ? const AndroidDebugProvider()
           : const AndroidPlayIntegrityProvider(),
-      providerApple: kDebugMode
-          ? const AppleDebugProvider()
+      providerApple: useAppCheckDebug
+          ? const AppleDebugProvider(
+              debugToken:
+                  appCheckDebugToken == '' ? null : appCheckDebugToken,
+            )
           : const AppleAppAttestProvider(),
     );
   } catch (e) {
