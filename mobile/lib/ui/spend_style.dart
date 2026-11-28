@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 const spendInk = Color(0xFF0A2228);
 const spendGreen = Color(0xFF087746);
 const spendPaper = Color(0xFFF5F4EF);
-const spendNight = Color(0xFF101614);
+const spendNight = Color(0xFF0B1410);
 const spendCard = Color(0xFF0C4935);
 const spendMint = Color(0xFFDDF4E8);
 const spendPagePadding = EdgeInsets.fromLTRB(20, 12, 20, 32);
@@ -12,20 +12,22 @@ const spendShowFixtures = bool.fromEnvironment('SPENDPAUSE_SHOW_FIXTURES');
 
 ThemeData spendTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
-  final tint = dark ? const Color(0xFF79D6A4) : spendGreen;
+  final tint = dark ? const Color(0xFF6EE7B7) : spendGreen;
   final background = dark ? spendNight : spendPaper;
-  final surface = dark ? const Color(0xFF1A231F) : const Color(0xFFFFFEFC);
-  final ink = dark ? const Color(0xFFF1F5F0) : spendInk;
-  final secondary = dark ? const Color(0xFFB7C5BC) : const Color(0xFF50615B);
-  final line = dark ? const Color(0xFF37473F) : const Color(0xFFDDE4DD);
-  final tintSurface = dark ? const Color(0xFF233F30) : const Color(0xFFE4F0E8);
+  final surface = dark ? const Color(0xFF13201A) : const Color(0xFFFFFEFC);
+  final ink = dark ? const Color(0xFFECFDF5) : spendInk;
+  final secondary = dark ? const Color(0xFF94A89E) : const Color(0xFF50615B);
+  final line = dark
+      ? const Color.fromRGBO(167, 243, 208, 0.12)
+      : const Color(0xFFDDE4DD);
+  final tintSurface = dark ? const Color(0xFF1A2C24) : const Color(0xFFE4F0E8);
   final scheme =
       ColorScheme.fromSeed(
         seedColor: spendGreen,
         brightness: brightness,
       ).copyWith(
         primary: tint,
-        onPrimary: dark ? const Color(0xFF09291A) : Colors.white,
+        onPrimary: dark ? const Color(0xFF07150F) : Colors.white,
         primaryContainer: tintSurface,
         onPrimaryContainer: tint,
         secondary: tint,
@@ -34,11 +36,11 @@ ThemeData spendTheme(Brightness brightness) {
         surface: surface,
         surfaceContainerLow: background,
         surfaceContainerHigh: dark
-            ? const Color(0xFF222E27)
+            ? const Color(0xFF1A2C24)
             : const Color(0xFFEDF0E9),
         onSurface: ink,
         onSurfaceVariant: secondary,
-        outline: dark ? const Color(0xFF819389) : const Color(0xFF7E8D84),
+        outline: dark ? const Color(0xFF6A8378) : const Color(0xFF7E8D84),
         outlineVariant: line,
       );
   final base = ThemeData(useMaterial3: true, colorScheme: scheme);
