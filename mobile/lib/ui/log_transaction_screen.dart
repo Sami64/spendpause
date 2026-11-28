@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../data/spendpause_controller.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
+import 'receipt_import_prompt.dart';
 import 'spend_style.dart';
 
 class LogTransactionScreen extends StatefulWidget {
@@ -127,78 +127,29 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
   }
 
   Future<void> _showReceiptOptions() async {
-    final option = await showSpendOptions<_ReceiptOption>(
+    final outcome = await promptAndCreateReceiptDraft(
       context,
-      title: 'Use a receipt',
-      options: const [
-        (
-          value: _ReceiptOption.camera,
-          label: 'Scan receipt',
-          icon: Icons.camera_alt_outlined,
-        ),
-        (
-          value: _ReceiptOption.gallery,
-          label: 'Pick a screenshot',
-          icon: Icons.photo_library_outlined,
-        ),
-        (
-          value: _ReceiptOption.text,
-          label: 'Paste receipt text',
-          icon: Icons.content_paste_outlined,
-        ),
-      ],
+      controller: widget.controller,
+      pasteController: _pasteCtrl,
+      onProcessingStart: () {
+        if (!mounted) return;
+        setState(() {
+          _processing = true;
+          _statusMessage = null;
+          _statusIsError = false;
+        });
+      },
     );
-    if (!mounted || option == null) return;
-
-    switch (option) {
-      case _ReceiptOption.camera:
-        await _pickReceiptImage(ImageSource.camera);
-      case _ReceiptOption.gallery:
-        await _pickReceiptImage(ImageSource.gallery);
-      case _ReceiptOption.text:
-        final read = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Paste receipt text'),
-            scrollable: true,
-            content: TextField(
-              key: const Key('receipt_paste_field'),
-              controller: _pasteCtrl,
-              minLines: 3,
-              maxLines: 5,
-              decoration: const InputDecoration(
-                labelText: 'SMS, MoMo, or email receipt',
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Read receipt'),
-              ),
-            ],
-          ),
-        );
-        if (!mounted || read != true || _pasteCtrl.text.trim().isEmpty) return;
-        await _interpretDraft(sourceChannel: 'sms', rawText: _pasteCtrl.text);
-    }
-  }
-
-  Future<void> _pickReceiptImage(ImageSource source) async {
-    try {
-      final picker = ImagePicker();
-      final file = await picker.pickImage(source: source, imageQuality: 85);
-      if (file == null) return;
-      await _interpretDraft(sourceChannel: 'camera', imagePath: file.path);
-    } catch (_) {
-      setState(() {
-        _statusMessage = 'Couldn’t open the photo. Enter the details below.';
+    if (!mounted || outcome == null) return;
+    setState(() {
+      _processing = false;
+      if (outcome.errorMessage != null) {
+        _statusMessage = outcome.errorMessage;
         _statusIsError = true;
-      });
-    }
+      } else if (outcome.draft case final draft?) {
+        _applyDraftToForm(draft, imagePath: outcome.imagePath);
+      }
+    });
   }
 
   Future<void> _interpretDraft({
@@ -481,5 +432,3 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
     );
   }
 }
-
-enum _ReceiptOption { camera, gallery, text }

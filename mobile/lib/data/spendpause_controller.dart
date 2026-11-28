@@ -222,12 +222,13 @@ class SpendPauseController extends ChangeNotifier {
     required String sourceChannel,
     String? rawText,
     String? imagePath,
+    String? fallbackCurrency,
   }) async {
     final draft = await ai.interpretPrivateReceipt(
       sourceChannel: sourceChannel,
       rawText: rawText,
       imagePath: imagePath,
-      fallbackCurrency: primaryCurrency,
+      fallbackCurrency: fallbackCurrency ?? primaryCurrency,
     );
     if (draft.errorMessage == null || draft.amountMinor > 0) {
       await db.upsertDraft(draft);

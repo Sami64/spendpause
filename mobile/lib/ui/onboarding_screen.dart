@@ -5,6 +5,7 @@ import '../data/spendpause_controller.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
 import 'local_ai_setup.dart';
+import 'receipt_import_prompt.dart';
 import 'setup_art.dart';
 import 'spend_appearance_picker.dart';
 import 'spend_style.dart';
@@ -41,6 +42,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   String? _error;
   _SetupStep _step = _SetupStep.welcome;
   bool _changingAppearance = false;
+  bool _importingReceipt = false;
   bool _saving = false;
 
   @override
@@ -132,6 +134,36 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     if (mounted && currency != null) setState(() => _currency = currency);
   }
 
+  Future<void> _importReceipt() async {
+    final outcome = await promptAndCreateReceiptDraft(
+      context,
+      controller: widget.controller,
+      fallbackCurrency: _currency,
+      onProcessingStart: () {
+        if (!mounted) return;
+        setState(() {
+          _importingReceipt = true;
+          _error = null;
+        });
+      },
+    );
+    if (!mounted || outcome == null) return;
+
+    final draft = outcome.draft;
+    String? nextError = outcome.errorMessage;
+    if (nextError == null && draft != null && draft.amountMinor <= 0) {
+      await widget.controller.discardReceiptDraft(draft.id);
+      nextError =
+          draft.errorMessage ??
+          'Could not find an amount on that receipt. Try again or add it later from Home.';
+    }
+    if (!mounted) return;
+    setState(() {
+      _importingReceipt = false;
+      _error = nextError;
+    });
+  }
+
   Future<void> _finish({required bool skip}) async {
     final now = DateTime.now();
     final accounts = <AccountRecord>[];
@@ -183,7 +215,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final showBack = _step != _SetupStep.welcome;
-    final canGoBack = showBack && !_saving && !_changingAppearance;
+    final canGoBack =
+        showBack && !_saving && !_changingAppearance && !_importingReceipt;
     void back() => _goTo(_SetupStep.values[_step.index - 1]);
 
     return PopScope(
@@ -443,8 +476,24 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             type: entry.key,
             label: _names[entry.key]!,
             controller: entry.value,
-            enabled: !_saving,
+            enabled: !_saving && !_importingReceipt,
           ),
+      ],
+    ),
+    const SizedBox(height: 12),
+    SpendGroup(
+      children: [
+        SpendActionRow(
+          'Import a receipt (optional)',
+          Icons.receipt_long_outlined,
+          key: const Key('onboarding_import_receipt_btn'),
+          detail: _importingReceipt
+              ? 'Reading receipt…'
+              : widget.controller.pendingDrafts.isNotEmpty
+              ? '${widget.controller.pendingDrafts.length} ${widget.controller.pendingDrafts.length == 1 ? 'draft' : 'drafts'} queued for review on Home'
+              : 'Scan, screenshot, or paste an SMS or email receipt.',
+          onTap: (_saving || _importingReceipt) ? null : _importReceipt,
+        ),
       ],
     ),
     if (_error case final message?)
@@ -461,13 +510,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     const SizedBox(height: 20),
     FilledButton(
       key: const Key('onboarding_finish_btn'),
-      onPressed: _saving ? null : () => _finish(skip: false),
+      onPressed: (_saving || _importingReceipt)
+          ? null
+          : () => _finish(skip: false),
       child: Text(_saving ? 'Saving…' : 'Open SpendPause'),
     ),
     const SizedBox(height: 4),
     TextButton(
       key: const Key('onboarding_skip_balances_switch'),
-      onPressed: _saving ? null : () => _finish(skip: true),
+      onPressed: (_saving || _importingReceipt)
+          ? null
+          : () => _finish(skip: true),
       child: const Text('Skip for now'),
     ),
   ];
