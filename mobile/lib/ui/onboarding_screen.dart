@@ -41,6 +41,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   late final _balanceChanges = Listenable.merge(_balances.values);
   final List<BillObligation> _initialBills = [];
   final List<CategoryLimit> _initialLimits = [];
+  int? _paydayDay;
   String _currency = 'GHS';
   String? _error;
   _SetupStep _step = _SetupStep.welcome;
@@ -197,6 +198,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     });
   }
 
+  Future<void> _configurePayday() async {
+    final result = await showPaydayDialog(context, initialDay: _paydayDay);
+    if (!mounted || result == null) return;
+    setState(() => _paydayDay = result.cleared ? null : result.day);
+  }
+
   Future<void> _importReceipt() async {
     final outcome = await promptAndCreateReceiptDraft(
       context,
@@ -263,6 +270,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         openingAccounts: accounts,
         initialBills: _initialBills,
         initialLimits: _initialLimits,
+        paydayDay: _paydayDay,
         currency: _currency,
       );
     } catch (_) {
@@ -548,43 +556,78 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     const SizedBox(height: 12),
     SpendGroup(
       children: [
-        _CompactOptionalRow(
-          key: const Key('onboarding_bills_row'),
-          icon: Icons.event_note_outlined,
-          label: 'Upcoming bills',
-          valueText: _initialBills.isEmpty
-              ? 'None right now'
-              : '${_initialBills.length} ${_initialBills.length == 1 ? 'bill' : 'bills'} · ${Money.format(_initialBills.fold(0, (sum, b) => sum + b.amountMinor), currency: _currency)}',
-          onTap: (_saving || _importingReceipt)
-              ? null
-              : _configureUpcomingBills,
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _CompactOptionalTile(
+                  key: const Key('onboarding_bills_row'),
+                  icon: Icons.event_note_outlined,
+                  label: 'Upcoming bills',
+                  valueText: _initialBills.isEmpty
+                      ? 'None right now'
+                      : '${_initialBills.length} ${_initialBills.length == 1 ? 'bill' : 'bills'} · ${Money.format(_initialBills.fold(0, (sum, b) => sum + b.amountMinor), currency: _currency)}',
+                  onTap: (_saving || _importingReceipt)
+                      ? null
+                      : _configureUpcomingBills,
+                ),
+              ),
+              const VerticalDivider(width: 1),
+              Expanded(
+                child: _CompactOptionalTile(
+                  key: const Key('onboarding_limits_row'),
+                  icon: Icons.pie_chart_outline,
+                  label: 'Category limits',
+                  valueText: _initialLimits.isEmpty
+                      ? 'No limits yet'
+                      : _initialLimits
+                            .map(
+                              (limit) =>
+                                  '${limit.category} ${Money.format(limit.limitMinor, currency: _currency)}',
+                            )
+                            .join(', '),
+                  onTap: (_saving || _importingReceipt)
+                      ? null
+                      : _configureCategoryLimit,
+                ),
+              ),
+            ],
+          ),
         ),
-        _CompactOptionalRow(
-          key: const Key('onboarding_limits_row'),
-          icon: Icons.pie_chart_outline,
-          label: 'Category limits',
-          valueText: _initialLimits.isEmpty
-              ? 'No limits yet'
-              : _initialLimits
-                    .map(
-                      (limit) =>
-                          '${limit.category} ${Money.format(limit.limitMinor, currency: _currency)}',
-                    )
-                    .join(', '),
-          onTap: (_saving || _importingReceipt)
-              ? null
-              : _configureCategoryLimit,
-        ),
-        _CompactOptionalRow(
-          key: const Key('onboarding_import_receipt_btn'),
-          icon: Icons.receipt_long_outlined,
-          label: 'Import a receipt (optional)',
-          valueText: _importingReceipt
-              ? 'Reading…'
-              : widget.controller.pendingDrafts.isNotEmpty
-              ? '${widget.controller.pendingDrafts.length} draft queued for review on Home'
-              : 'Optional',
-          onTap: (_saving || _importingReceipt) ? null : _importReceipt,
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _CompactOptionalTile(
+                  key: const Key('onboarding_payday_row'),
+                  icon: Icons.calendar_today_outlined,
+                  label: 'Payday',
+                  valueText: _paydayDay == null ? 'Optional' : 'Day $_paydayDay',
+                  onTap: (_saving || _importingReceipt)
+                      ? null
+                      : _configurePayday,
+                ),
+              ),
+              const VerticalDivider(width: 1),
+              Expanded(
+                child: _CompactOptionalTile(
+                  key: const Key('onboarding_import_receipt_btn'),
+                  icon: Icons.receipt_long_outlined,
+                  label: 'Import a receipt (optional)',
+                  valueText: _importingReceipt
+                      ? 'Reading…'
+                      : widget.controller.pendingDrafts.isNotEmpty
+                      ? '${widget.controller.pendingDrafts.length} draft queued for review on Home'
+                      : 'Optional',
+                  onTap: (_saving || _importingReceipt)
+                      ? null
+                      : _importReceipt,
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     ),
@@ -818,8 +861,8 @@ class _SetupAuthDialogState extends State<_SetupAuthDialog> {
   );
 }
 
-class _CompactOptionalRow extends StatelessWidget {
-  const _CompactOptionalRow({
+class _CompactOptionalTile extends StatelessWidget {
+  const _CompactOptionalTile({
     super.key,
     required this.icon,
     required this.label,
@@ -834,35 +877,47 @@ class _CompactOptionalRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return ListTile(
-      dense: true,
-      minTileHeight: 44,
-      enabled: onTap != null,
-      leading: Icon(icon, size: 20, color: onTap == null ? null : scheme.primary),
-      title: Text(label),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 140),
-            child: Text(
-              valueText,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: onTap == null ? scheme.outline : scheme.primary,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    valueText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-          const SizedBox(width: 4),
-          Icon(
-            Icons.chevron_right_rounded,
-            color: scheme.onSurfaceVariant,
-            size: 18,
-          ),
-        ],
+          ],
+        ),
       ),
-      onTap: onTap,
     );
   }
 }

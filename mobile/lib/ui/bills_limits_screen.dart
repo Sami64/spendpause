@@ -167,49 +167,12 @@ class BillsLimitsScreen extends StatelessWidget {
       );
 
   Future<void> _editPayday(BuildContext context) async {
-    final previousDay = controller.paydayDayOfMonth;
-    var input = previousDay?.toString() ?? '';
-    await showDialog<void>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          final day = int.tryParse(input.trim());
-          final valid = day != null && day >= 1 && day <= 31;
-          Future<void> save(int? day) async {
-            await controller.setPaydayDay(day);
-            if (context.mounted) Navigator.pop(context);
-          }
-
-          return AlertDialog(
-            scrollable: true,
-            title: const Text('Payday'),
-            content: TextFormField(
-              initialValue: input,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Day of the month (1–31)',
-              ),
-              onChanged: (value) => setDialogState(() => input = value),
-            ),
-            actions: [
-              if (previousDay != null)
-                TextButton(
-                  onPressed: () => save(null),
-                  child: const Text('Clear payday'),
-                ),
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: valid ? () => save(day) : null,
-                child: const Text('Save'),
-              ),
-            ],
-          );
-        },
-      ),
+    final result = await showPaydayDialog(
+      context,
+      initialDay: controller.paydayDayOfMonth,
     );
+    if (result == null) return;
+    await controller.setPaydayDay(result.cleared ? null : result.day);
   }
 
   @override

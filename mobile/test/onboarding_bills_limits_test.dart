@@ -124,6 +124,35 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Shopping GH₵250'), findsOneWidget);
 
+      // Set optional payday, verify clearing it works, then set Day 28.
+      final paydayRow = find.byKey(const Key('onboarding_payday_row'));
+      await reach(paydayRow);
+      await tester.tap(paydayRow);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('payday_day_field')), '25');
+      tester.testTextInput.hide();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('save_payday_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('Day 25'), findsOneWidget);
+
+      await reach(paydayRow);
+      await tester.tap(paydayRow);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear payday'));
+      await tester.pumpAndSettle();
+      expect(find.text('Day 25'), findsNothing);
+
+      await reach(paydayRow);
+      await tester.tap(paydayRow);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('payday_day_field')), '28');
+      tester.testTextInput.hide();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('save_payday_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('Day 28'), findsOneWidget);
+
       final finish = find.byKey(const Key('onboarding_finish_btn'));
       await reach(finish);
       await tester.runAsync(() => tester.tap(finish));
@@ -138,6 +167,7 @@ void main() {
       expect(controller.categoryLimits.length, 1);
       expect(controller.categoryLimits.first.category, 'Shopping');
       expect(controller.categoryLimits.first.limitMinor, 25000);
+      expect(controller.paydayDayOfMonth, 28);
 
       await tester.runAsync(db.close);
     },

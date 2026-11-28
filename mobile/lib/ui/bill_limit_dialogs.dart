@@ -129,6 +129,66 @@ class _AddBillDialogState extends State<_AddBillDialog> {
   );
 }
 
+/// Prompts the user to configure an optional monthly payday (`1–31`).
+/// Returns `null` if cancelled, or `cleared: true` when explicitly cleared.
+Future<({bool cleared, int? day})?> showPaydayDialog(
+  BuildContext context, {
+  int? initialDay,
+}) => showDialog<({bool cleared, int? day})>(
+  context: context,
+  builder: (_) => _PaydayDialog(initialDay: initialDay),
+);
+
+class _PaydayDialog extends StatefulWidget {
+  const _PaydayDialog({this.initialDay});
+
+  final int? initialDay;
+
+  @override
+  State<_PaydayDialog> createState() => _PaydayDialogState();
+}
+
+class _PaydayDialogState extends State<_PaydayDialog> {
+  late String _input = widget.initialDay?.toString() ?? '';
+
+  @override
+  Widget build(BuildContext context) {
+    final day = int.tryParse(_input.trim());
+    final valid = day != null && day >= 1 && day <= 31;
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Payday'),
+      content: TextFormField(
+        key: const Key('payday_day_field'),
+        initialValue: _input,
+        keyboardType: TextInputType.number,
+        decoration: const InputDecoration(
+          labelText: 'Day of the month (1–31)',
+        ),
+        onChanged: (value) => setState(() => _input = value),
+      ),
+      actions: [
+        if (widget.initialDay != null)
+          TextButton(
+            onPressed: () => Navigator.pop(context, (cleared: true, day: null)),
+            child: const Text('Clear payday'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('save_payday_btn'),
+          onPressed: valid
+              ? () => Navigator.pop(context, (cleared: false, day: day))
+              : null,
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
 class _AddLimitDialog extends StatefulWidget {
   const _AddLimitDialog({required this.currency});
 
