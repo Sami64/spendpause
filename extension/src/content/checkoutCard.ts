@@ -7,6 +7,7 @@ const CARD_HOST_ID = 'spendpause-checkout-card-host';
 let lastCheckedFingerprint: string | null = null;
 let dismissedForFingerprint: string | null = null;
 let pendingDebounceTimer: number | null = null;
+let appearance = 'system';
 let lastParsedCheck: ParsedPurchaseCheck | null = null;
 
 async function safeSendMessage(message: Record<string, unknown>): Promise<any> {
@@ -27,6 +28,7 @@ function createCardHost(anchorElement: HTMLElement | null): HTMLElement {
   const host = document.createElement('div');
   host.id = CARD_HOST_ID;
   host.setAttribute('data-spendpause-widget', 'true');
+  host.dataset.appearance = appearance;
 
   if (anchorElement && anchorElement.isConnected && anchorElement.parentElement) {
     anchorElement.insertAdjacentElement('afterend', host);
@@ -36,7 +38,7 @@ function createCardHost(anchorElement: HTMLElement | null): HTMLElement {
     host.style.bottom = '20px';
     host.style.right = '20px';
     host.style.zIndex = '2147483645';
-    host.style.maxWidth = '370px';
+    host.style.width = 'min(360px, calc(100vw - 40px))';
     document.body.appendChild(host);
   }
 
@@ -62,6 +64,7 @@ function renderCard(params: {
   parsed?: ParsedPurchaseCheck;
   impact?: BudgetImpactProjection | null;
   statusBanner?: string | null;
+  paused?: boolean;
   fingerprint: string;
 }): void {
   requestAnimationFrame(() => {
@@ -69,59 +72,108 @@ function renderCard(params: {
     const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
 
     const styles = `
-      :host { all: initial; display: block; margin-top: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      :host {
+        all: initial;
+        display: block;
+        margin-block-start: 12px;
+        color-scheme: light;
+        font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        --surface: #fffefc;
+        --ink: #0a2228;
+        --muted: #50615b;
+        --rule: #dde4dd;
+        --outline: #76867d;
+        --green: #087746;
+        --on-green: #fff;
+        --tint: #e4f0e8;
+        --danger: #ad2c2c;
+        --notice: #82480d;
+      }
+      @media (prefers-color-scheme: dark) {
+        :host(:not([data-appearance="light"])) {
+          color-scheme: dark;
+          --surface: #1a231f; --ink: #f1f5f0; --muted: #b7c5bc; --rule: #37473f;
+          --outline: #82958a; --green: #79d6a4; --on-green: #09291a; --tint: #233f30;
+          --danger: #ffaaaa; --notice: #f1ce8b;
+        }
+      }
+      :host([data-appearance="dark"]) {
+        color-scheme: dark;
+        --surface: #1a231f; --ink: #f1f5f0; --muted: #b7c5bc; --rule: #37473f;
+        --outline: #82958a; --green: #79d6a4; --on-green: #09291a; --tint: #233f30;
+        --danger: #ffaaaa; --notice: #f1ce8b;
+      }
+      * { box-sizing: border-box; }
+      p { margin: 0; overflow-wrap: anywhere; }
       .sp-card {
-        background: #ffffff;
-        border: 1px solid #cbd5e1;
-        border-left: 4px solid #0f766e;
-        border-radius: 12px;
-        box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
-        padding: 14px 16px;
-        color: #0f172a;
-        max-width: 370px;
+        background: var(--surface); color: var(--ink); border: 1px solid var(--rule);
+        border-radius: 18px; padding: 12px 14px 14px; max-width: 360px;
       }
-      .sp-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
-      .sp-brand { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 14px; color: #0f766e; }
-      .sp-badge {
-        font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
-        background: #ccfbf1; color: #115e59;
+      .sp-card.floating { box-shadow: 0 10px 30px #0a22282b; }
+      .sp-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-block-end: 8px; }
+      .sp-brand { display: inline-flex; align-items: center; gap: 7px; font-weight: 750; letter-spacing: -.025em; }
+      .sp-brand em { color: var(--green); font-style: normal; }
+      .sp-mark { position: relative; display: inline-block; width: 24px; height: 16px; flex: none; }
+      .sp-mark::before {
+        content: ""; position: absolute; inset: 1px 6px 2px 0; border-radius: 4px;
+        background: linear-gradient(var(--surface), var(--surface)) 3px 4px / 8px 1.5px no-repeat var(--ink);
       }
-      .sp-badge.cloud { background: #dbeafe; color: #1e40af; }
-      .sp-badge.manual { background: #fef3c7; color: #92400e; }
-      .sp-close { background: none; border: none; color: #64748b; cursor: pointer; font-size: 18px; line-height: 1; padding: 2px 4px; }
-      .sp-item { font-size: 13px; color: #334155; margin-bottom: 6px; }
-      .sp-impact { font-size: 18px; font-weight: 700; color: #0f172a; margin: 4px 0; }
-      .sp-impact.warn { color: #b91c1c; }
-      .sp-sub { font-size: 12px; color: #475569; margin-bottom: 8px; line-height: 1.4; }
-      .sp-alert {
-        font-size: 12px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e;
-        border-radius: 8px; padding: 8px 10px; margin: 8px 0;
+      .sp-mark::after {
+        content: ""; position: absolute; inset: 3px 0 0 auto; width: 13px; border-radius: 50%;
+        border: 1px solid var(--surface);
+        background: repeating-linear-gradient(90deg, var(--on-green) 0 1.5px, transparent 1.5px 3px) center / 4.5px 6px no-repeat var(--green);
       }
-      .sp-alert.danger { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
-      .sp-alert.ok { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
-      .sp-manual-row { display: flex; gap: 6px; margin: 8px 0; }
-      .sp-input {
-        flex: 1; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 10px; font-size: 13px;
+      .sp-close {
+        color: var(--muted); background: transparent; border: 0; border-radius: 8px;
+        width: 40px; height: 40px; font-size: 21px; line-height: 1; cursor: pointer;
       }
-      .sp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+      .sp-close:hover, .sp-btn-ghost:hover { background: var(--tint); }
+      .sp-item { margin-block-end: 8px; font-weight: 620; }
+      .sp-metric { background: var(--tint); border-radius: 12px; padding: 10px 12px; }
+      .sp-impact {
+        color: var(--ink); font-size: 27px; font-weight: 740; letter-spacing: -.04em;
+        font-variant-numeric: tabular-nums; line-height: 1.12; margin-block: 2px;
+      }
+      .sp-sub, .sp-meta { color: var(--muted); font-size: 12px; line-height: 1.45; }
+      .sp-meta { margin-block-start: 8px; }
+      .sp-alert { color: var(--notice); font-size: 12px; margin-block-start: 8px; }
+      .sp-alert.ok { color: var(--green); }
+      .warn, .sp-alert.danger { color: var(--danger); }
+      .sp-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-block-start: 10px; }
       .sp-btn {
-        border-radius: 8px; font-size: 12px; font-weight: 600; padding: 8px 12px; cursor: pointer; border: 1px solid transparent;
+        border-radius: 9px; font: inherit; font-size: 13px; font-weight: 660;
+        min-height: 42px; padding: 6px 10px; cursor: pointer; border: 1px solid transparent;
       }
-      .sp-btn-primary { background: #0f766e; color: #ffffff; }
-      .sp-btn-secondary { background: #f1f5f9; color: #0f172a; border-color: #cbd5e1; }
-      .sp-btn-ghost { background: transparent; color: #0f766e; border-color: #99f6e4; }
-      .sp-meta { font-size: 11px; color: #64748b; margin-top: 8px; }
+      .sp-btn-primary { background: var(--green); color: var(--on-green); }
+      .sp-btn-secondary { background: var(--tint); color: var(--green); }
+      .sp-btn-ghost { background: transparent; color: var(--green); }
+      .sp-btn:disabled { opacity: .65; cursor: default; }
+      .sp-btn-primary:hover:not(:disabled) { filter: brightness(.92); }
+      :focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+      .sp-manual { display: grid; gap: 6px; margin-block-start: 8px; }
+      .sp-manual-row { display: flex; flex-wrap: wrap; gap: 6px; }
+      .sp-input {
+        flex: 1 1 112px; min-width: 0; min-height: 42px; width: 100%;
+        border: 1px solid var(--outline); border-radius: 9px;
+        background: var(--surface); color: var(--ink); padding: 6px 8px; font: inherit;
+      }
+      .sp-input[aria-invalid="true"] { border-color: var(--danger); }
+      .sp-feedback:empty { display: none; }
+      @media (prefers-reduced-motion: no-preference) {
+        .sp-card { animation: sp-arrive .16s ease-out both; }
+        @keyframes sp-arrive { from { opacity: .6; translate: 0 3px; } }
+      }
     `;
+
+    const brand = '<div class="sp-brand"><span class="sp-mark" aria-hidden="true"></span><span>Spend<em>Pause</em></span></div>';
+    const cardClass = host.style.position === 'fixed' ? 'sp-card floating' : 'sp-card';
 
     if (params.loading) {
       shadow.innerHTML = `
         <style>${styles}</style>
-        <div class="sp-card" role="region" aria-label="SpendPause budget check">
-          <div class="sp-header">
-            <div class="sp-brand">SpendPause</div>
-            <span class="sp-badge">Checking…</span>
-          </div>
-          <div class="sp-sub">Checking this order against your synced budget summary…</div>
+        <div class="${cardClass}" role="region" aria-label="SpendPause budget check">
+          <div class="sp-header">${brand}</div>
+          <p class="sp-sub" role="status">Checking this checkout…</p>
         </div>
       `;
       return;
@@ -131,93 +183,52 @@ function renderCard(params: {
     const impact = params.impact;
     if (!parsed) return;
 
-    const badgeClass =
-      parsed.inferenceSource === 'IN_CLOUD'
-        ? 'sp-badge cloud'
-        : parsed.inferenceSource === 'MANUAL'
-          ? 'sp-badge manual'
-          : 'sp-badge';
-
-    let impactHeadline = '';
-    if (parsed.needsManualTotal || parsed.amountMinor === null) {
-      impactHeadline = `<div class="sp-impact">Enter total to check impact</div>`;
-    } else if (impact?.hasBudgetSummary && impact.projectedAfterPurchaseMinor !== null) {
-      const warnClass = impact.projectedAfterPurchaseMinor < 0 ? ' warn' : '';
-      impactHeadline = `<div class="sp-impact${warnClass}">${escapeHtml(
-        formatMinorUnits(impact.projectedAfterPurchaseMinor, impact.currency)
-      )} after purchase</div>`;
-    } else if (impact?.sharingRevoked) {
-      impactHeadline = `<div class="sp-impact">Budget sharing is off</div>`;
-    } else {
-      impactHeadline = `<div class="sp-impact">${escapeHtml(
-        formatMinorUnits(parsed.amountMinor, parsed.currency)
-      )} checkout</div>`;
-    }
-
-    const categoryAlert = impact?.matchedCategory
-      ? impact.matchedCategory.overLimitByMinor > 0
-        ? `<div class="sp-alert danger">${escapeHtml(
-            impact.matchedCategory.name
-          )}: projects <strong>${escapeHtml(
-            formatMinorUnits(impact.matchedCategory.overLimitByMinor, impact.currency)
-          )} over</strong> your ${escapeHtml(
-            formatMinorUnits(impact.matchedCategory.limitMinor, impact.currency)
-          )} ${impact.matchedCategory.period} limit.</div>`
-        : `<div class="sp-sub">${escapeHtml(
-            impact.matchedCategory.name
-          )} limit: ${escapeHtml(
-            formatMinorUnits(impact.matchedCategory.remainingAfterMinor, impact.currency)
-          )} remaining after this purchase.</div>`
-      : '';
-
-    const staleOrMissingBanner = impact?.staleReason
-      ? `<div class="sp-alert">${escapeHtml(impact.staleReason)}</div>`
-      : '';
-
-    const statusBanner = params.statusBanner
-      ? `<div class="sp-alert ok">${escapeHtml(params.statusBanner)}</div>`
-      : '';
-
-    const manualBox = parsed.needsManualTotal
-      ? `
-        <div class="sp-sub">Order total looks uncertain. Enter the exact total to check your budget:</div>
-        <div class="sp-manual-row">
-          <input class="sp-input" id="sp-manual-total" type="text" placeholder="e.g. GH₵100.00" />
-          <button class="sp-btn sp-btn-primary" id="sp-apply-manual">Calculate</button>
-        </div>
-      `
-      : '';
-
-    const updatedMeta = impact?.lastUpdatedAt
-      ? `Budget updated ${escapeHtml(new Date(impact.lastUpdatedAt).toLocaleString())}`
-      : 'Open SpendPause side panel to pair mobile budget summary';
+    const needsTotal = parsed.needsManualTotal || parsed.amountMinor === null;
+    const projection = impact?.projectedAfterPurchaseMinor;
+    const hasProjection = !needsTotal && projection != null;
+    const total = parsed.amountMinor === null ? '' : formatMinorUnits(parsed.amountMinor, parsed.currency);
+    const amount = hasProjection ? formatMinorUnits(projection, impact!.currency) : total;
+    const limit = impact?.matchedCategory;
+    const note = impact?.sharingRevoked
+      ? 'Budget sharing is off on your phone.'
+      : !impact?.hasBudgetSummary && !needsTotal
+        ? 'Pair your phone in SpendPause to see what’s left after checkout.'
+        : impact?.staleReason;
+    const paused = Boolean(params.paused);
 
     shadow.innerHTML = `
       <style>${styles}</style>
-      <div class="sp-card" role="region" aria-label="SpendPause budget check">
+      <div class="${cardClass}" role="region" aria-label="SpendPause budget check">
         <div class="sp-header">
-          <div class="sp-brand">SpendPause</div>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <span class="${badgeClass}" data-testid="inference-source">${escapeHtml(parsed.sourceLabel)}</span>
-            <button class="sp-close" id="sp-dismiss" aria-label="Dismiss SpendPause card">×</button>
-          </div>
+          ${brand}
+          <button type="button" class="sp-close" id="sp-dismiss" aria-label="Dismiss SpendPause card">×</button>
         </div>
-        <div class="sp-item">
-          <strong>${escapeHtml(parsed.productTitle)}</strong>
-          ${parsed.amountMinor !== null ? ` · ${escapeHtml(formatMinorUnits(parsed.amountMinor, parsed.currency))}` : ''}
-          · ${escapeHtml(parsed.suggestedCategory)}
-        </div>
-        ${impactHeadline}
-        ${categoryAlert}
-        ${staleOrMissingBanner}
-        ${statusBanner}
-        ${manualBox}
-        <div class="sp-actions">
-          <button class="sp-btn sp-btn-primary" id="sp-wait-24h">Wait 24 hours</button>
-          <button class="sp-btn sp-btn-secondary" id="sp-continue">Continue</button>
-          <button class="sp-btn sp-btn-ghost" id="sp-cheaper">Find a cheaper option</button>
-        </div>
-        <div class="sp-meta">${updatedMeta}</div>
+        <p class="sp-item">${escapeHtml(parsed.productTitle)}</p>
+        ${needsTotal ? `
+          <form class="sp-manual" id="sp-total-form">
+            <label for="sp-manual-total">Checkout total</label>
+            <div class="sp-manual-row">
+              <input class="sp-input" id="sp-manual-total" name="total" type="text" inputmode="decimal" required />
+              <button class="sp-btn sp-btn-primary" type="submit">Check total</button>
+            </div>
+          </form>` : `
+          <div class="sp-metric">
+            <p class="sp-sub">${hasProjection ? 'After purchase' : 'Checkout total'}</p>
+            <p class="sp-impact${hasProjection && projection < 0 ? ' warn' : ''}">${escapeHtml(amount)}</p>
+            ${hasProjection ? `<p class="sp-sub">Order total ${escapeHtml(total)}</p>` : ''}
+          </div>`}
+        ${!needsTotal && limit ? `<p class="sp-alert ${limit.overLimitByMinor > 0 ? 'danger' : 'ok'}">
+          ${escapeHtml(formatMinorUnits(Math.abs(limit.remainingAfterMinor), impact!.currency))}
+          ${limit.overLimitByMinor > 0 ? 'over' : 'left in'} your ${escapeHtml(limit.name)} limit
+        </p>` : ''}
+        ${note && !needsTotal ? `<p class="sp-alert">${escapeHtml(note)}</p>` : ''}
+        <p id="sp-feedback" role="status" class="sp-alert sp-feedback">${escapeHtml(params.statusBanner ?? '')}</p>
+        ${needsTotal ? '' : `<div class="sp-actions">
+          <button type="button" class="sp-btn sp-btn-primary" id="sp-wait-24h" ${paused ? 'disabled' : ''}>${paused ? 'Paused' : 'Wait 24 hours'}</button>
+          <button type="button" class="sp-btn sp-btn-secondary" id="sp-continue">Continue</button>
+          <button type="button" class="sp-btn sp-btn-ghost" id="sp-cheaper">Look for a lower price</button>
+        </div>`}
+        <p class="sp-meta" data-testid="inference-source">${escapeHtml(parsed.sourceLabel)}</p>
       </div>
     `;
 
@@ -231,13 +242,20 @@ function renderCard(params: {
       removeCard();
     });
 
-    shadow.getElementById('sp-apply-manual')?.addEventListener('click', async () => {
+    const feedback = shadow.getElementById('sp-feedback');
+    shadow.getElementById('sp-total-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
       const input = shadow.getElementById('sp-manual-total') as HTMLInputElement | null;
       const parsedManual = parseCurrencyAmountToMinor(
         input?.value ?? '',
         parsed.currency
       );
-      if (!parsedManual) return;
+      if (!parsedManual || parsedManual.amountMinor <= 0) {
+        if (feedback) feedback.textContent = 'Enter a checkout total greater than zero.';
+        input?.setAttribute('aria-invalid', 'true');
+        input?.focus();
+        return;
+      }
 
       const response = await safeSendMessage({
         type: 'RECALCULATE_MANUAL_TOTAL',
@@ -262,10 +280,14 @@ function renderCard(params: {
           impact: response.impact,
           fingerprint: params.fingerprint,
         });
+      } else if (feedback) {
+        feedback.textContent = 'Couldn’t check the total. Try again.';
       }
     });
 
-    shadow.getElementById('sp-wait-24h')?.addEventListener('click', async () => {
+    const wait = shadow.querySelector<HTMLButtonElement>('#sp-wait-24h');
+    wait?.addEventListener('click', async () => {
+      wait.disabled = true;
       const current = lastParsedCheck ?? parsed;
       const response = await safeSendMessage({
         type: 'PAUSE_ITEM_24H',
@@ -285,29 +307,30 @@ function renderCard(params: {
           parsed: current,
           impact,
           fingerprint: params.fingerprint,
-          statusBanner: response.synced
-            ? 'Saved for 24-hour review on your phone. Your tracked balance is unchanged.'
-            : 'Saved locally for 24-hour review (will sync when signed in). Balance unchanged.',
+          paused: true,
+          statusBanner: response.synced ? 'Saved to your phone.' : 'Saved here for 24 hours.',
         });
+      } else {
+        wait.disabled = false;
+        if (feedback) feedback.textContent = 'Couldn’t pause this purchase. Try again.';
       }
     });
 
-    shadow.getElementById('sp-cheaper')?.addEventListener('click', async () => {
+    const search = shadow.querySelector<HTMLButtonElement>('#sp-cheaper');
+    search?.addEventListener('click', async () => {
       const current = lastParsedCheck ?? parsed;
-      renderCard({
-        anchorElement: params.anchorElement,
-        parsed: current,
-        impact,
-        fingerprint: params.fingerprint,
-        statusBanner: 'Searching online alternatives… Open SpendPause side panel to view sources.',
-      });
-
-      await safeSendMessage({
+      search.disabled = true;
+      if (feedback) feedback.textContent = 'Looking for lower prices…';
+      const response = await safeSendMessage({
         type: 'FIND_CHEAPER_OPTION',
         productTitle: current.productTitle,
         currency: current.currency,
         amountMinor: current.amountMinor ?? 0,
       });
+      if (feedback) feedback.textContent = response?.ok && !response.searchResult?.errorMessage
+        ? 'Open the SpendPause panel to see lower prices.'
+        : 'Couldn’t search for prices. Try again.';
+      search.disabled = false;
     });
   });
 }
@@ -393,11 +416,25 @@ function scheduleEvaluation(): void {
   }, 350);
 }
 
+function applyAppearance(value: unknown): void {
+  appearance = value === 'light' || value === 'dark' ? value : 'system';
+  const host = document.getElementById(CARD_HOST_ID);
+  if (host) host.dataset.appearance = appearance;
+}
+
 const spWin = window as unknown as {
   __SPENDPAUSE_EVALUATE__?: (force?: boolean) => Promise<void>;
 };
 
 if (!spWin.__SPENDPAUSE_EVALUATE__) {
+  void chrome.storage.local.get('spendpause_appearance')
+    .then((stored) => applyAppearance(stored.spendpause_appearance))
+    .catch(() => {});
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.spendpause_appearance) {
+      applyAppearance(changes.spendpause_appearance.newValue);
+    }
+  });
   const observer = new MutationObserver((mutations) => {
     if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
       observer.disconnect();

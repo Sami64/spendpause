@@ -32,16 +32,20 @@ import type {
 declare global {
   interface GlobalThis {
     FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean | string;
-    LanguageModel?: {
-      availability: (options?: Record<string, unknown>) => Promise<string>;
-      params?: () => Promise<{
-        defaultTopK: number;
-        maxTopK: number;
-        defaultTemperature: number;
-        maxTemperature: number;
-      }>;
-    };
+    LanguageModel?: BrowserLanguageModel;
   }
+}
+
+const checkoutLanguageOptions = {
+  expectedInputs: [{ type: 'text' as const, languages: ['en'] }],
+  expectedOutputs: [{ type: 'text' as const, languages: ['en'] }],
+};
+
+interface BrowserLanguageModel {
+  availability(options?: typeof checkoutLanguageOptions): Promise<string>;
+  create(options: typeof checkoutLanguageOptions & {
+    monitor: (monitor: EventTarget) => void;
+  }): Promise<{ destroy(): void }>;
 }
 
 let cachedApp: FirebaseApp | null = null;
@@ -119,25 +123,16 @@ export async function verifyAppCheckToken(): Promise<{
 }
 
 export async function getDeviceModelReadiness(): Promise<DeviceModelReadiness> {
-  const g = globalThis as unknown as {
-    LanguageModel?: {
-      availability: (options?: Record<string, unknown>) => Promise<string>;
-    };
-  };
-  const promptApiPresent =
-    typeof g.LanguageModel !== 'undefined' &&
-    typeof g.LanguageModel.availability === 'function';
+  const model = (globalThis as { LanguageModel?: BrowserLanguageModel }).LanguageModel;
+  const promptApiPresent = typeof model?.availability === 'function' && typeof model.create === 'function';
 
   let availability = 'unavailable';
-  if (promptApiPresent && g.LanguageModel) {
+  if (promptApiPresent) {
     try {
-      availability = await g.LanguageModel.availability({
-        expectedInputs: [{ type: 'text', languages: ['en'] }],
-        expectedOutputs: [{ type: 'text', languages: ['en'] }],
-      });
+      availability = await model.availability(checkoutLanguageOptions);
     } catch {
       try {
-        availability = await g.LanguageModel.availability();
+        availability = await model.availability();
       } catch {
         availability = 'unavailable';
       }
@@ -155,35 +150,23 @@ export async function getDeviceModelReadiness(): Promise<DeviceModelReadiness> {
 }
 
 export async function prepareOnDeviceModel(
-  onProgress?: (percent: number) => void
-): Promise<{ status: string }> {
-  const { ai } = ensureFirebaseRuntime();
-  const model = getGenerativeModel(ai, {
-    mode: InferenceMode.ONLY_ON_DEVICE,
-    onDeviceParams: {
-      createOptions: {
-        expectedInputs: [{ type: 'text', languages: ['en'] }],
-        expectedOutputs: [{ type: 'text', languages: ['en'] }],
-      },
+  onProgress: (percent: number) => void
+): Promise<void> {
+  const model = (globalThis as { LanguageModel?: BrowserLanguageModel }).LanguageModel;
+  if (!model?.create) throw new Error('On-device AI is unavailable.');
+
+  const session = await model.create({
+    ...checkoutLanguageOptions,
+    monitor(monitor) {
+      monitor.addEventListener('downloadprogress', (event) => {
+        const { loaded, total } = event as ProgressEvent;
+        if (Number.isFinite(loaded) && loaded >= 0 && Number.isFinite(total) && total > 0) {
+          onProgress((loaded / total) * 100);
+        }
+      });
     },
   });
-
-  const maybeInit = (
-    model as unknown as {
-      initializeDeviceModel?: (cb?: (progress: number) => void) => Promise<void>;
-    }
-  ).initializeDeviceModel;
-
-  if (typeof maybeInit === 'function') {
-    await maybeInit.call(model, (progress: number) => {
-      if (onProgress) {
-        onProgress(Math.round(progress * 10000) / 100);
-      }
-    });
-    return { status: 'ready' };
-  }
-
-  return { status: 'unsupported_sdk_method' };
+  session.destroy();
 }
 
 function buildCheckoutPrompt(payload: SanitizedCheckoutPayload): string {
@@ -296,10 +279,7 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
       },
     },
     onDeviceParams: {
-      createOptions: {
-        expectedInputs: [{ type: 'text', languages: ['en'] }],
-        expectedOutputs: [{ type: 'text', languages: ['en'] }],
-      },
+      createOptions: checkoutLanguageOptions,
       promptOptions: {
         responseConstraint: {
           type: 'object',

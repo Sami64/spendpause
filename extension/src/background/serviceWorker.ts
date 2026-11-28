@@ -5,6 +5,7 @@ import {
   verifyAppCheckToken,
 } from '../ai/hybridAiService';
 import { calculateBudgetImpact } from '../core/budgetMath';
+import { ONBOARDING_COMPLETE_KEY } from '../core/onboarding';
 import type { PausedPurchaseItem } from '../core/types';
 import {
   getCachedBudgetSummary,
@@ -19,8 +20,19 @@ chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch((err) => console.error('Failed to set sidePanel behavior:', err));
 
-chrome.runtime.onInstalled.addListener(async () => {
-  await getPreferences();
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  try {
+    if (reason !== 'install' && reason !== 'update') return;
+    const saved = await chrome.storage.local.get(ONBOARDING_COMPLETE_KEY);
+    if (typeof saved[ONBOARDING_COMPLETE_KEY] === 'boolean') return;
+    const freshInstall = reason === 'install';
+    await chrome.storage.local.set({ [ONBOARDING_COMPLETE_KEY]: !freshInstall });
+    if (freshInstall) {
+      await chrome.tabs.create({ url: chrome.runtime.getURL('sidepanel.html') });
+    }
+  } catch (error) {
+    console.warn('Could not open first-run setup:', error);
+  }
 });
 
 async function injectIntoTab(tabId: number, url: string): Promise<void> {

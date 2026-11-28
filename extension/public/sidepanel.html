@@ -3,114 +3,189 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>SpendPause</title>
     <link rel="stylesheet" href="sidepanel.css" />
   </head>
   <body>
     <header class="sp-top">
-      <div class="sp-logo-row">
-        <img src="icons/icon-48.png" alt="SpendPause logo" width="28" height="28" />
-        <div>
-          <h1>SpendPause</h1>
-          <p class="sp-subtitle">Live Pre-Purchase Budget Check</p>
-        </div>
+      <div class="wordmark">
+        <img class="mark mark-light" src="icons/mark.png" alt="" width="30" height="20" />
+        <img class="mark mark-dark" src="icons/mark-dark.png" alt="" width="30" height="20" />
+        <span>Spend<span class="brand-green">Pause</span></span>
       </div>
-      <span id="runtime-pill" class="pill">Checking…</span>
+      <button id="btn-settings" type="button" hidden class="btn ghost" aria-controls="settings-view">Settings</button>
+      <button id="btn-overview" type="button" class="btn ghost" aria-controls="overview-view" hidden>Back to overview</button>
     </header>
 
     <main class="sp-main">
-      <!-- 1. LIVE ACTIVE CHECKOUT CHECK (auto-updates per tab, zero reload!) -->
-      <section class="card card-live" id="live-checkout-section">
-        <div class="row-between">
-          <h2>Active Checkout Check</h2>
-          <span id="live-source-pill" class="pill teal hidden"></span>
-        </div>
-        <p class="muted" id="active-store-label">Inspecting active tab…</p>
-        <div class="btn-row" id="store-controls-row">
-          <button id="btn-enable-store" class="btn primary">Enable &amp; check this store</button>
-          <button id="btn-check-now" class="btn secondary hidden">Re-check page</button>
-          <button id="btn-disable-store" class="btn ghost hidden">Disable store</button>
-        </div>
-        <div id="live-checkout-body" class="result-box hidden"></div>
-      </section>
-
-      <!-- 2. SYNCED BUDGET SUMMARY -->
-      <section class="card" id="summary-section">
-        <div class="row-between">
-          <h2>Your Budget Summary</h2>
-          <button id="btn-load-demo-snapshot" class="btn tiny">Load GH₵620 demo</button>
-        </div>
-        <div id="summary-content" class="muted">No budget summary paired yet.</div>
-      </section>
-
-      <!-- 3. PAUSED ITEMS -->
-      <section class="card" id="paused-section">
-        <h2>Paused Purchases (24h)</h2>
-        <div id="paused-list" class="muted">No paused items yet.</div>
-      </section>
-
-      <!-- 4. ONLINE ALTERNATIVES -->
-      <section class="card" id="search-section">
-        <div class="row-between">
-          <h2>Online Alternatives</h2>
-          <span class="pill blue">Online search</span>
-        </div>
-        <div id="search-results" class="muted">Tap "Find a cheaper option" during a checkout check to compare prices.</div>
-        <div id="search-suggestions-host"></div>
-      </section>
-
-      <!-- 5. MOBILE PAIRING -->
-      <section class="card" id="auth-section">
-        <h2>Mobile Pairing</h2>
-        <div id="auth-signed-out">
-          <p class="muted">Sign in with your SpendPause phone account to sync your opt-in budget summary and paused items.</p>
-          <div class="field-group">
-            <input id="auth-email" type="email" placeholder="Email address" autocomplete="email" />
-            <input id="auth-password" type="password" placeholder="Password (6+ chars)" autocomplete="current-password" />
-          </div>
-          <div class="btn-row">
-            <button id="btn-signin" class="btn primary">Sign in</button>
-            <button id="btn-signup" class="btn secondary">Create account</button>
+      <div class="view setup" id="setup-view" hidden>
+        <div class="setup-nav">
+          <button id="btn-setup-back" type="button" class="btn ghost" hidden>Back</button>
+          <div class="setup-progress" id="setup-progress" role="img" aria-label="Step 1 of 4">
+            <span data-current aria-hidden="true"></span><span aria-hidden="true"></span>
+            <span aria-hidden="true"></span><span aria-hidden="true"></span>
           </div>
         </div>
-        <div id="auth-signed-in" class="hidden">
-          <div class="row-between">
-            <div>
-              <div class="label">Signed in as</div>
-              <strong id="auth-user-email"></strong>
+
+        <section class="setup-step" id="setup-welcome">
+          <div class="setup-illustration" aria-hidden="true">
+            <img class="mark mark-light" src="icons/mark.png" alt="" width="99" height="64" />
+            <img class="mark mark-dark" src="icons/mark-dark.png" alt="" width="99" height="64" />
+          </div>
+          <h1 tabindex="-1">Pause before you pay.</h1>
+          <p class="muted">See what you’ll have left before you check out.</p>
+          <button id="btn-setup-start" type="button" class="btn primary">Get started</button>
+          <button id="btn-setup-skip" type="button" class="btn ghost">Skip setup</button>
+        </section>
+
+        <section class="setup-step" id="setup-account" hidden>
+          <h1 tabindex="-1">Pair your phone</h1>
+          <p class="muted">Sign in with the account you use on your phone.</p>
+          <div id="setup-pairing-slot" class="group setup-slot"></div>
+          <button id="btn-setup-account-next" type="button" class="btn ghost">Continue without an account</button>
+        </section>
+
+        <section class="setup-step" id="setup-theme" hidden>
+          <h1 tabindex="-1">Choose your theme</h1>
+          <div id="setup-appearance-slot" class="group setup-slot"></div>
+          <button id="btn-setup-theme-next" type="button" class="btn primary">Continue</button>
+        </section>
+
+        <section class="setup-step" id="setup-ai" hidden>
+          <span class="setup-ready-mark" aria-hidden="true"></span>
+          <h1 id="setup-ai-title" tabindex="-1">On-device AI</h1>
+          <div id="setup-model-slot" class="setup-model"></div>
+          <button id="btn-setup-finish" type="button" class="btn ghost">Do this later</button>
+        </section>
+        <p class="status-text" id="setup-status" role="status"></p>
+      </div>
+      <div class="view" id="overview-view" hidden>
+        <h1 id="overview-title" tabindex="-1">Overview</h1>
+
+        <section class="balance" id="summary-section" aria-label="Your budget">
+          <div id="summary-content" aria-live="polite">
+            <p class="balance-label">Tracked balance</p>
+            <p class="muted">Checking for your budget…</p>
+          </div>
+        </section>
+
+        <section class="checkout-section" id="live-checkout-section" aria-labelledby="checkout-title">
+          <div class="row-between section-heading">
+            <h2 id="checkout-title">Checkout</h2>
+            <span id="live-source-pill" class="pill hidden"></span>
+          </div>
+          <div class="group checkout-group">
+            <div class="checkout-context">
+              <p class="muted" id="active-store-label" role="status">Checking this tab…</p>
+              <button id="btn-enable-store" type="button" class="btn primary hidden">Enable this store</button>
             </div>
+            <div id="live-checkout-body" class="checkout-result hidden"></div>
+            <details id="store-controls-row" class="store-controls hidden">
+              <summary>Store access</summary>
+              <div class="btn-row disclosure-body">
+                <button id="btn-check-now" type="button" class="btn secondary hidden">Check again</button>
+                <button id="btn-disable-store" type="button" class="btn ghost hidden">Disable this store</button>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <section class="group search-section" id="search-section" aria-labelledby="search-title" hidden>
+          <div class="row-between section-heading">
+            <h2 id="search-title">Lower prices</h2>
+            <span class="pill">Online search</span>
+          </div>
+          <div id="search-results" class="muted" aria-live="polite"></div>
+          <div id="search-suggestions-host"></div>
+        </section>
+
+        <details class="group" id="paused-section">
+          <summary>Paused purchases <span id="paused-count" class="row-value"></span></summary>
+          <div id="paused-list" class="disclosure-body muted">Nothing on hold.</div>
+        </details>
+        <details class="group" id="limits-section" hidden>
+          <summary>Category limits</summary>
+          <div id="limits-list" class="disclosure-body"></div>
+        </details>
+      </div>
+
+      <div class="view" id="settings-view" hidden>
+        <h1 id="settings-title" tabindex="-1">Settings</h1>
+
+        <div class="group">
+          <details id="appearance-section">
+            <summary>Appearance <span class="row-value" id="appearance-value">System</span></summary>
+            <fieldset id="appearance-controls" class="disclosure-body choice-list">
+              <legend class="sr-only">Appearance</legend>
+              <label><input type="radio" name="appearance" value="system" checked /> System</label>
+              <label><input type="radio" name="appearance" value="light" /> Light</label>
+              <label><input type="radio" name="appearance" value="dark" /> Dark</label>
+            </fieldset>
+          </details>
+          <details id="ai-section">
+            <summary>On-device AI <span class="row-value" id="nano-short-status"></span></summary>
+            <div id="ai-settings-content" class="disclosure-body settings-content">
+              <div id="model-controls" class="settings-content">
+                <div class="model-status-row">
+                  <p id="nano-status" class="muted" role="status">Checking this browser…</p>
+                  <span id="nano-percent" aria-hidden="true" hidden></span>
+                </div>
+                <progress id="nano-progress" max="100" aria-label="Model download" hidden></progress>
+                <button id="btn-prepare-nano" type="button" class="btn secondary" hidden>Download model</button>
+              </div>
+              <div class="setting-toggle">
+                <input type="checkbox" id="toggle-cloud-fallback" aria-describedby="cloud-note" />
+                <div>
+                  <label for="toggle-cloud-fallback">Use cloud AI when needed</label>
+                  <p id="cloud-note" class="muted">Only cleaned checkout details are shared.</p>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <details class="group" id="auth-section">
+          <summary>Phone pairing <span class="row-value" id="pair-state"></span></summary>
+          <div id="pairing-controls" class="disclosure-body settings-content">
+            <p class="muted pairing-note">Share your budget summary and paused purchases. Your transaction history stays on your phone.</p>
+            <form id="auth-signed-out" method="post" class="settings-content" hidden>
+              <div class="field-group">
+                <label for="auth-email">Email</label>
+                <input id="auth-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required />
+                <label for="auth-password">Password</label>
+                <input id="auth-password" name="password" type="password" autocomplete="current-password" required />
+              </div>
+              <div class="btn-row">
+                <button id="btn-signin" type="submit" class="btn primary">Sign in</button>
+                <button id="btn-signup" type="submit" class="btn secondary">Create account</button>
+              </div>
+            </form>
+            <div id="auth-signed-in" class="settings-content" hidden>
+              <p class="account-email" id="auth-user-email"></p>
+              <div class="btn-row">
+                <button id="btn-sync-now" type="button" class="btn secondary">Sync now</button>
+                <button id="btn-signout" type="button" class="btn ghost">Sign out</button>
+              </div>
+            </div>
+            <p id="auth-status" class="status-text" role="status"></p>
+          </div>
+        </details>
+
+        <details class="group" id="developer-section" hidden>
+          <summary>Developer tools</summary>
+          <div class="disclosure-body settings-content">
+            <p class="muted">App Check <span id="appcheck-status">Checking…</span></p>
+            <button id="btn-load-demo-snapshot" type="button" class="btn secondary">Load demo budget</button>
+            <button id="btn-run-fixture" type="button" class="btn secondary">Run test checkout</button>
             <div class="btn-row">
-              <button id="btn-sync-now" class="btn secondary">Sync</button>
-              <button id="btn-signout" class="btn ghost">Sign out</button>
+              <button id="btn-run-local-only" type="button" class="btn ghost">Test on-device AI</button>
+              <button id="btn-run-cloud-only" type="button" class="btn ghost">Test cloud AI</button>
             </div>
+            <div id="fixture-result" class="result-box hidden" role="status"></div>
           </div>
-        </div>
-        <div id="auth-status" class="status-text"></div>
-      </section>
-
-      <!-- 6. HYBRID AI RUNTIME & VERIFICATION TOOLS (Collapsible) -->
-      <details class="card" id="ai-section">
-        <summary class="details-summary">Firebase AI Logic Runtime &amp; Verification</summary>
-        <div style="margin-top:10px;">
-          <div class="kv-grid">
-            <div><span class="label">Prompt API / Nano:</span> <strong id="nano-status">Checking…</strong></div>
-            <div><span class="label">App Check:</span> <strong id="appcheck-status">Checking…</strong></div>
-          </div>
-          <label class="toggle-row">
-            <input type="checkbox" id="toggle-cloud-fallback" checked />
-            <span>Allow automatic cloud fallback (sanitized product &amp; price only)</span>
-          </label>
-          <div class="btn-row">
-            <button id="btn-prepare-nano" class="btn secondary">Prepare on-device model</button>
-            <button id="btn-run-fixture" class="btn primary">Run GH₵100 fixture</button>
-          </div>
-          <div class="btn-row">
-            <button id="btn-run-local-only" class="btn tiny">Test local-only (opt-out)</button>
-            <button id="btn-run-cloud-only" class="btn tiny">Test cloud + App Check</button>
-          </div>
-          <div id="fixture-result" class="result-box hidden"></div>
-        </div>
-      </details>
+        </details>
+      </div>
     </main>
 
     <script type="module" src="sidepanel.js"></script>

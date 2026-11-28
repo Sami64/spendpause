@@ -25,47 +25,54 @@ function makeChunk(type, data) {
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
 
+function roundedRectContains(x, y, left, top, right, bottom, radius) {
+  const nearX = Math.max(left + radius, Math.min(right - radius, x));
+  const nearY = Math.max(top + radius, Math.min(bottom - radius, y));
+  return Math.hypot(x - nearX, y - nearY) <= radius;
+}
+
+function markColor(x, y) {
+  if (!roundedRectContains(x, y, 0.035, 0.035, 0.965, 0.965, 0.20)) return null;
+  const bubble = Math.hypot(x - 0.688, y - 0.552);
+  if (bubble <= 0.212) {
+    const pauseBar = y >= 0.45 && y <= 0.654 &&
+      ((x >= 0.622 && x <= 0.651) || (x >= 0.724 && x <= 0.753));
+    return pauseBar ? [255, 255, 255] : [8, 119, 70];
+  }
+  if (bubble <= 0.239) return [245, 244, 239];
+
+  if (roundedRectContains(x, y, 0.13, 0.29, 0.79, 0.714, 0.11)) {
+    const chip = roundedRectContains(x, y, 0.205, 0.37, 0.365, 0.405, 0.014);
+    return chip ? [245, 244, 239] : [10, 34, 40];
+  }
+  return [245, 244, 239];
+}
+
 function createSpendPausePng(size) {
   const pixels = Buffer.alloc(size * size * 4);
-  const cx = size / 2;
-  const cy = size / 2;
-  const r = size * 0.44;
+  const samples = 4;
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const idx = (y * size + x) * 4;
-      const dx = x + 0.5 - cx;
-      const dy = y + 0.5 - cy;
-      const dist = Math.hypot(dx, dy);
-
-      // Rounded emerald badge with crisp white pause bars
-      const inCircle = dist <= r;
-      if (!inCircle) {
-        pixels[idx] = 0;
-        pixels[idx + 1] = 0;
-        pixels[idx + 2] = 0;
-        pixels[idx + 3] = 0;
-        continue;
+      const offset = (y * size + x) * 4;
+      let coverage = 0;
+      const channels = [0, 0, 0];
+      for (let sy = 0; sy < samples; sy++) {
+        for (let sx = 0; sx < samples; sx++) {
+          const color = markColor(
+            (x + (sx + 0.5) / samples) / size,
+            (y + (sy + 0.5) / samples) / size,
+          );
+          if (!color) continue;
+          for (let channel = 0; channel < 3; channel++) channels[channel] += color[channel];
+          coverage++;
+        }
       }
-
-      const nx = dx / r;
-      const ny = dy / r;
-      const inLeftBar = nx >= -0.36 && nx <= -0.10 && ny >= -0.40 && ny <= 0.40;
-      const inRightBar = nx >= 0.10 && nx <= 0.36 && ny >= -0.40 && ny <= 0.40;
-
-      if (inLeftBar || inRightBar) {
-        pixels[idx] = 255;
-        pixels[idx + 1] = 255;
-        pixels[idx + 2] = 255;
-        pixels[idx + 3] = 255;
-      } else {
-        // Deep emerald gradient (#0F766E -> #0D9488)
-        const t = (y / size);
-        pixels[idx] = Math.round(13 + t * 4);
-        pixels[idx + 1] = Math.round(118 + t * 28);
-        pixels[idx + 2] = Math.round(110 + t * 24);
-        pixels[idx + 3] = 255;
+      if (!coverage) continue;
+      for (let channel = 0; channel < 3; channel++) {
+        pixels[offset + channel] = Math.round(channels[channel] / coverage);
       }
+      pixels[offset + 3] = Math.round(255 * coverage / (samples * samples));
     }
   }
 
