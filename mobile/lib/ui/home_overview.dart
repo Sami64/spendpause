@@ -190,7 +190,7 @@ class _BalanceCard extends StatelessWidget {
     final headline = Money.format(
       spendingOnly ? spending : totals[headlineCurrency] ?? 0,
       currency: headlineCurrency,
-    );
+    ).replaceFirst('GH₵', 'GH₵\u00a0');
     final afterBills = controller.projectedAfterBillsMinor;
     final hasBills =
         controller.primaryUpcomingBillsMinor > 0 && afterBills != null;

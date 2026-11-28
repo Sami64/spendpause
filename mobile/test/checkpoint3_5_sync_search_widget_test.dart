@@ -173,7 +173,7 @@ void main() {
       await waitFor(
         () => find.byKey(const Key('home_log_tx_btn')).evaluate().isNotEmpty,
       );
-      expect(find.text('GH₵700'), findsWidgets);
+      expect(find.text('GH₵\u00a0700'), findsOneWidget);
       expect(controller.primaryTrackedBalanceMinor, 70000);
 
       await tester.tap(find.byKey(const Key('home_log_tx_btn')));
@@ -206,8 +206,8 @@ void main() {
       final confirm = find.byKey(const Key('confirm_transaction_btn'));
       await reach(confirm);
       await tester.runAsync(() => tester.tap(confirm));
-      await waitFor(() => find.text('GH₵620').evaluate().isNotEmpty);
-      expect(find.text('GH₵620'), findsWidgets);
+      await waitFor(() => find.text('GH₵\u00a0620').evaluate().isNotEmpty);
+      expect(find.text('GH₵\u00a0620'), findsOneWidget);
 
       await tester.runAsync(() => controller.setSharingEnabled(true));
       expect(sync.lastPublishedSummary!['sharingEnabled'], isTrue);

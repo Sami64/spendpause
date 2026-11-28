@@ -75,7 +75,7 @@ void main() {
 
       // Initially no pending drafts section is shown
       expect(find.byKey(const Key('pending_drafts_section')), findsNothing);
-      expect(find.text('GH₵700'), findsOneWidget);
+      expect(find.text('GH₵\u00a0700'), findsOneWidget);
 
       // Create an unconfirmed draft and leave it queued
       late ReceiptDraft draft1;
@@ -88,7 +88,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Home displays pending draft without changing GH₵700 balance
-      expect(find.text('GH₵700'), findsOneWidget);
+      expect(find.text('GH₵\u00a0700'), findsOneWidget);
       expect(find.byKey(const Key('pending_drafts_section')), findsOneWidget);
       expect(find.text('Receipt drafts (1)'), findsOneWidget);
       expect(
@@ -132,7 +132,7 @@ void main() {
 
       await tester.tap(find.text('Home'));
       await tester.pumpAndSettle();
-      expect(find.text('GH₵620'), findsOneWidget);
+      expect(find.text('GH₵\u00a0620'), findsOneWidget);
       expect(find.byKey(const Key('pending_drafts_section')), findsNothing);
 
       // Create another draft and test Discard
