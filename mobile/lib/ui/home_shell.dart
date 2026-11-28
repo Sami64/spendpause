@@ -251,12 +251,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           : content,
       bottomNavigationBar: expanded
           ? null
-          : DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: scheme.outlineVariant)),
-              ),
+          : _FloatingTabDock(
               child: isApple
                   ? CupertinoTabBar(
+                      border: const Border(),
+                      height: 60,
                       currentIndex: _tabIndex,
                       onTap: _selectTab,
                       backgroundColor: scheme.surface,
@@ -298,5 +297,53 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       HapticFeedback.selectionClick();
     }
     setState(() => _tabIndex = index);
+  }
+}
+
+class _FloatingTabDock extends StatelessWidget {
+  const _FloatingTabDock({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final border = BorderRadius.circular(26);
+    final dark = scheme.brightness == Brightness.dark;
+
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 5, bottom: 5),
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 478),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: scheme.surface,
+                borderRadius: border,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: dark ? .32 : .12),
+                    blurRadius: 18,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
+              ),
+              child: DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  borderRadius: border,
+                  border: Border.all(color: scheme.outlineVariant),
+                ),
+                child: ClipRRect(borderRadius: border, child: child),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
