@@ -2,7 +2,7 @@ import { normalizeCurrencyCode } from './money';
 import type { CheckoutLineItem, SanitizedCheckoutPayload } from './types';
 
 const EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
-const PHONE_RE = /(?:\+?\d[\d\s\-()]{7,}\d)/g;
+const PHONE_RE = /(?:\+?\d[\d\s\-()]{7,}\d)(?!\d|[ \t]*(?:mAh|Wh)\b)/gi;
 const CARD_RE = /\b(?:\d[ -]*?){13,19}\b/g;
 const SENSITIVE_LINE_RE =
   /(?:account\s*(?:no|number|balance)|tracked\s*balance|card\s*number|cvv|cvc|expiry|billing\s*address|shipping\s*address|momo\s*number|iban|routing)/i;

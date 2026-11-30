@@ -32,7 +32,7 @@ export function parseCurrencyAmountToMinor(
   if (!cleaned) return null;
 
   let currency = normalizeCurrencyCode(fallbackCurrency);
-  if (/GH[₵¢]|\bGH[SC](?![a-z])|cedi/i.test(cleaned)) {
+  if (/₵|GH¢|\bGH[SC](?![a-z])|cedi/i.test(cleaned)) {
     currency = 'GHS';
   } else if (/USD|\$/i.test(cleaned)) {
     currency = 'USD';
@@ -43,7 +43,7 @@ export function parseCurrencyAmountToMinor(
   }
 
   // Reject explicit ranges like "GH₵120 - GH₵145" as ambiguous
-  if (/\d[\d,.]*\s*[-–—to]+\s*(?:GH[₵¢]|GH[SC]|\$|€|£)?\s*\d/i.test(cleaned)) {
+  if (/\d[\d,.]*\s*[-–—to]+\s*(?:GH[₵¢]|₵|GH[SC]|\$|€|£)?\s*\d/i.test(cleaned)) {
     return null;
   }
 
