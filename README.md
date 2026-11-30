@@ -34,7 +34,7 @@ npm run typecheck
 npm test
 npm run build
 ```
-1. Register a Firebase App Check debug token for the Web app (`1:906318528266:web:c1c6757fa392896c4a84f3`) in Firebase Console (`fb-ailogic26vrt-3233`, **App Check > Apps > Manage debug tokens**) and place it in gitignored `firebase/debug-tokens.local.json`:
+1. Register a Firebase App Check debug token for the Web app (`1:2192585264:web:fc3f3db65208f991b5f3f5`) in Firebase Console (`spendpause-gh`, **App Check > Apps > Manage debug tokens**) and place it in gitignored `firebase/debug-tokens.local.json`:
    ```json
    { "debugToken": "<YOUR_DEBUG_UUID>" }
    ```
@@ -65,7 +65,7 @@ flutter pub get
 flutter analyze
 flutter test
 ```
-- **Android**: `mobile/android/app/google-services.json` is configured for `com.spendpause.app` on project `fb-ailogic26vrt-3233`. Register the debug App Check token printed by `DebugAppCheckProvider` in Logcat when running on a physical Android device or emulator. For Gemini Nano 4 preview on supported Pixel devices, ensure AICore Developer Preview enrollment is active.
+- **Android**: `mobile/android/app/google-services.json` is configured for `com.spendpause.app` on project `spendpause-gh`. Register the debug App Check token printed by `DebugAppCheckProvider` in Logcat when running on a physical Android device or emulator. For Gemini Nano 4 preview on supported Pixel devices, ensure AICore Developer Preview enrollment is active.
 - **iOS**: `mobile/ios/Runner/GoogleService-Info.plist` is configured for `com.spendpause.app`. Add `-FIRDebugEnabled` to the Xcode scheme, register the printed App Check debug token, and run on an Apple Intelligence–enabled iPhone (iOS 26+/27) to verify Apple Foundation Models for receipt text.
 
 ## License

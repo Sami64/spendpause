@@ -3,17 +3,17 @@
 <plist version="1.0">
 <dict>
 	<key>API_KEY</key>
-	<string>AIzaSyAt7nq7-zb18woaLpQM_GiBKEijb0tWJfY</string>
+	<string>AIzaSyADUl9kLXJ-Y9lQ6fAwAYZcXxZbsi-35xk</string>
 	<key>GCM_SENDER_ID</key>
-	<string>906318528266</string>
+	<string>2192585264</string>
 	<key>PLIST_VERSION</key>
 	<string>1</string>
 	<key>BUNDLE_ID</key>
 	<string>com.spendpause.app</string>
 	<key>PROJECT_ID</key>
-	<string>fb-ailogic26vrt-3233</string>
+	<string>spendpause-gh</string>
 	<key>STORAGE_BUCKET</key>
-	<string>fb-ailogic26vrt-3233.firebasestorage.app</string>
+	<string>spendpause-gh.firebasestorage.app</string>
 	<key>IS_ADS_ENABLED</key>
 	<false></false>
 	<key>IS_ANALYTICS_ENABLED</key>
@@ -25,6 +25,6 @@
 	<key>IS_SIGNIN_ENABLED</key>
 	<true></true>
 	<key>GOOGLE_APP_ID</key>
-	<string>1:906318528266:ios:fa0d78369c6607764a84f3</string>
+	<string>1:2192585264:ios:3e2e62962da54825b5f3f5</string>
 </dict>
 </plist>

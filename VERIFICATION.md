@@ -1,3 +1,5 @@
+> The results below were recorded against the hackathon Firebase project. The app now targets the personal project, `spendpause-gh`. Re-run cloud inference, App Check, and sync checks there before distributing judge builds.
+
 # SpendPause Verification Status & Evidence
 
 This document records verified runtime checks, automated test outputs, and remaining checks that require interactive browser steps, physical mobile hardware, or Firebase billing/provider upgrades.

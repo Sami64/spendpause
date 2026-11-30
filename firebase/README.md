@@ -1,11 +1,11 @@
 # SpendPause Firebase Backend & App Check Setup
 
-Project ID: **`fb-ailogic26vrt-3233`** (Project Number: `906318528266`)
+Project ID: **`spendpause-gh`** (Project Number: `2192585264`)
 
 ## 1. Registered Clients
-- **Web / Chrome Extension**: `1:906318528266:web:c1c6757fa392896c4a84f3`
-- **Android**: `1:906318528266:android:268c24e67b0a093e4a84f3` (`com.spendpause.app`)
-- **iOS**: `1:906318528266:ios:fa0d78369c6607764a84f3` (`com.spendpause.app`)
+- **Web / Chrome Extension**: `1:2192585264:web:fc3f3db65208f991b5f3f5`
+- **Android**: `1:2192585264:android:8856ad09cc888343b5f3f5` (`com.spendpause.app`)
+- **iOS**: `1:2192585264:ios:3e2e62962da54825b5f3f5` (`com.spendpause.app`)
 
 ## 2. Enabled Services
 - **Firebase AI Logic (Gemini Developer API)**:
@@ -20,10 +20,10 @@ Project ID: **`fb-ailogic26vrt-3233`** (Project Number: `906318528266`)
 
 ## 3. Firebase App Check (Required for Cloud Inference)
 
-Firebase App Check is enforced for Firebase AI Logic. **Never commit App Check debug tokens to git.**
+Verify Firebase AI Logic App Check enforcement on the personal project before distribution. Debug tokens registered on the hackathon project must be replaced with tokens registered on this project. **Never commit App Check debug tokens to git.**
 
 ### Chrome Extension (Local Development & Judging)
-1. In the Firebase Console (`fb-ailogic26vrt-3233`), open **App Check > Apps > Web app (`1:906318528266:web:c1c6757fa392896c4a84f3`) > Manage debug tokens**.
+1. In the Firebase Console (`spendpause-gh`), open **App Check > Apps > Web app (`1:2192585264:web:fc3f3db65208f991b5f3f5`) > Manage debug tokens**.
 2. Generate or register a debug UUID token.
 3. Either:
    - Place it in gitignored `firebase/debug-tokens.local.json`:
@@ -52,8 +52,8 @@ Firebase App Check is enforced for Firebase AI Logic. **Never commit App Check d
 ## 4. Reproducible Deployment Commands
 ```bash
 cd firebase
-npx -y firebase-tools@latest deploy --only auth --project fb-ailogic26vrt-3233
-npx -y firebase-tools@latest deploy --only firestore --project fb-ailogic26vrt-3233
+npx -y firebase-tools@latest deploy --only auth --project spendpause-gh
+npx -y firebase-tools@latest deploy --only firestore --project spendpause-gh
 ```
 
 ### Model configuration

@@ -1,13 +1,13 @@
 {
   "project_info": {
-    "project_number": "906318528266",
-    "project_id": "fb-ailogic26vrt-3233",
-    "storage_bucket": "fb-ailogic26vrt-3233.firebasestorage.app"
+    "project_number": "2192585264",
+    "project_id": "spendpause-gh",
+    "storage_bucket": "spendpause-gh.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:906318528266:android:268c24e67b0a093e4a84f3",
+        "mobilesdk_app_id": "1:2192585264:android:8856ad09cc888343b5f3f5",
         "android_client_info": {
           "package_name": "com.spendpause.app"
         }
@@ -15,7 +15,7 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyBn-yBN5mSJRGAAdyt4DQMuQMTc4Kn_pI8"
+          "current_key": "AIzaSyCHf24Orh4PHgFRknye6NEbww8JmX2FR4c"
         }
       ],
       "services": {
