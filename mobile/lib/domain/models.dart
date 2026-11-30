@@ -244,6 +244,7 @@ class ReceiptDraft {
     if (modelName == null || modelName!.isEmpty) return source;
     final model = switch (modelName) {
       'apple-foundation-models-system-language-model' => 'Apple Foundation Models',
+      'apple-vision-ocr' => 'Apple Vision OCR',
       'gemini-nano-4-preview' => 'Gemini Nano 4 Preview',
       'gemini-nano-4-fast-preview' => 'Gemini Nano 4 Fast Preview',
       'gemini-nano-stable' => 'Gemini Nano',

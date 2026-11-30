@@ -196,17 +196,17 @@ Future<bool?> _chooseReceiptPhotoMode(BuildContext context) {
       title: const Text('Read receipt photo'),
       content: Text(
         isApple
-            ? 'Apple’s on-device model reads text. Cloud Gemini can read this photo if you allow it. The image may include billing details.'
+            ? 'SpendPause reads this photo on-device with Apple Vision first. If it can’t read the photo, you can allow cloud Gemini fallback. The image may include billing details.'
             : 'SpendPause tries Gemini Nano on this device first. If it can’t read the photo, you can let cloud Gemini process it. The image may include billing details.',
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context, isApple ? null : false),
-          child: Text(isApple ? 'Cancel' : 'On-device only'),
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('On-device only'),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, true),
-          child: Text(isApple ? 'Use cloud AI' : 'Allow cloud fallback'),
+          child: const Text('Allow cloud fallback'),
         ),
       ],
     ),

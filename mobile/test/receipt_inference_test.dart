@@ -198,4 +198,162 @@ Ref: TXN-882104
       expect(rejected.errorMessage, contains('does not look like a receipt'));
     },
   );
+
+  test(
+    'Apple Vision OCR parses receipt photos locally without calling cloud',
+    () async {
+      const channel = MethodChannel(
+        'com.spendpause.app/test_apple_vision_ocr',
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      var ocrResponse = <String, dynamic>{
+        'inferenceSource': 'MANUAL',
+        'ocrEngine': 'apple-vision',
+        'extractedText': '''
+09:41
+Makola Fresh Mart
+Total: GHS 80.00
+Ref: TXN-882104
+''',
+      };
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'interpretPrivateReceiptLocalOnly');
+        calls.add('local');
+        return ocrResponse;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final gateway = NativeSpendPauseAiGateway(
+        channel: channel,
+        receiptCloudInference: (path, currency, model) async {
+          calls.add('cloud');
+          return {
+            'isReceipt': true,
+            'merchant': 'Cloud Merchant',
+            'amountMinor': 9900,
+            'currency': 'GHS',
+          };
+        },
+      );
+
+      final parsed = await gateway.interpretPrivateReceipt(
+        sourceChannel: 'camera',
+        imagePath: '/tmp/receipt.jpg',
+        allowPhotoCloudFallback: true,
+      );
+      expect(calls, ['local']);
+      expect(parsed.merchant, 'Makola Fresh Mart');
+      expect(parsed.amountMinor, 8000);
+      expect(parsed.currency, 'GHS');
+      expect(parsed.suggestedCategory, 'Groceries');
+      expect(parsed.inferenceLabel, 'On-device AI · Apple Vision OCR');
+      expect(parsed.errorMessage, isNull);
+
+      ocrResponse = {
+        'inferenceSource': 'MANUAL',
+        'ocrEngine': 'apple-vision',
+        'extractedText': 'blurry photo without numbers',
+      };
+      calls.clear();
+      final onDeviceFailed = await gateway.interpretPrivateReceipt(
+        sourceChannel: 'camera',
+        imagePath: '/tmp/receipt.jpg',
+      );
+      expect(calls, ['local']);
+      expect(onDeviceFailed.amountMinor, 0);
+      expect(onDeviceFailed.errorMessage, contains('On-device AI couldn’t read'));
+
+      calls.clear();
+      final fellBack = await gateway.interpretPrivateReceipt(
+        sourceChannel: 'camera',
+        imagePath: '/tmp/receipt.jpg',
+        allowPhotoCloudFallback: true,
+      );
+      expect(calls, ['local', 'cloud']);
+      expect(fellBack.merchant, 'Cloud Merchant');
+      expect(fellBack.amountMinor, 9900);
+    },
+  );
+
+  test(
+    'Apple Vision OCR parses written-word Ghana Cedi totals and fixes 10x LLM scaling',
+    () async {
+      const agProsetOcr = '''
+AG PROSET ENTERPRISE
+P. O. BOX UC318, Cape Coast, Ghana | +233 24 983 9069
+1319
+26/10/2026
+An amount of:
+ONE HUNDRED AND FIFTY THREE GHANA CEDIS
+Being: 9 DB/OMSIME JAR BOTTLES
+Cash/Cheque No.: CASH
+GH¢: 15.30
+''';
+      final extracted = NativeSpendPauseAiGateway.extractAmountFromReceiptText(
+        agProsetOcr,
+        fallbackCurrency: 'GHS',
+      );
+      expect(extracted, isNotNull);
+      expect(extracted!.amountMinor, 15300);
+      expect(extracted.currency, 'GHS');
+
+      const channel = MethodChannel(
+        'com.spendpause.app/test_apple_vision_word_amount',
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var nativeResponse = <String, dynamic>{
+        'inferenceSource': 'ON_DEVICE',
+        'modelName': 'apple-foundation-models-system-language-model',
+        'ocrEngine': 'apple-vision',
+        'isReceipt': true,
+        'merchant': 'AG PROSET',
+        'itemSummary': '9 DB/OMSIME JAR BOTTLES',
+        'amountMinor': 1530,
+        'currency': 'GHS',
+        'suggestedCategory': 'Groceries',
+        'extractedText': agProsetOcr,
+      };
+      messenger.setMockMethodCallHandler(channel, (_) async => nativeResponse);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final gateway = NativeSpendPauseAiGateway(
+        channel: channel,
+        enableFlutterCloudGrounding: false,
+      );
+
+      final fixedFromWords = await gateway.interpretPrivateReceipt(
+        sourceChannel: 'camera',
+        imagePath: '/tmp/ag_proset.jpg',
+      );
+      expect(fixedFromWords.merchant, 'AG PROSET');
+      expect(fixedFromWords.amountMinor, 15300);
+      expect(fixedFromWords.currency, 'GHS');
+      expect(fixedFromWords.suggestedCategory, 'Groceries');
+      expect(
+        fixedFromWords.inferenceLabel,
+        'On-device AI · Apple Foundation Models',
+      );
+
+      nativeResponse = {
+        'inferenceSource': 'ON_DEVICE',
+        'modelName': 'apple-foundation-models-system-language-model',
+        'ocrEngine': 'apple-vision',
+        'isReceipt': true,
+        'merchant': 'Corner Store',
+        'amountMinor': 1530,
+        'currency': 'GHS',
+        'suggestedCategory': 'Groceries',
+        'extractedText': 'Corner Store\nTotal: GHS 153.0',
+      };
+      final fixedFromDigits = await gateway.interpretPrivateReceipt(
+        sourceChannel: 'camera',
+        imagePath: '/tmp/corner_store.jpg',
+      );
+      expect(fixedFromDigits.amountMinor, 15300);
+      expect(fixedFromDigits.currency, 'GHS');
+    },
+  );
 }

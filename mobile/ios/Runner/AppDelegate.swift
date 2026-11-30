@@ -168,45 +168,77 @@ final class SpendPauseAiAdapter {
     imagePath: String?,
     fallbackCurrency: String
   ) async -> [String: Any] {
-    let receiptText = (rawText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    // The system language model processes text. Photo fallback requires consent
-    // and is handled by the Flutter Firebase AI Logic gateway.
-    if imagePath?.isEmpty == false {
-      return ["inferenceSource": "MANUAL", "localPhotoFailure": "unavailable"]
+    var combinedText = (rawText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    var usedVisionOcr = false
+    if let path = imagePath, !path.isEmpty {
+      if let ocrText = await recognizeTextOnDevice(imagePath: path)?
+        .trimmingCharacters(in: .whitespacesAndNewlines), !ocrText.isEmpty {
+        combinedText = combinedText.isEmpty ? ocrText : "\(combinedText)\n\(ocrText)"
+        usedVisionOcr = true
+      }
     }
-    if receiptText.isEmpty {
-      return ["inferenceSource": "MANUAL"]
+
+    if combinedText.isEmpty {
+      return [
+        "extractedText": "",
+        "inferenceSource": "MANUAL",
+        "statusNote": "No readable text found in image. Enter details manually.",
+      ]
     }
 
     let prompt = """
     Extract private receipt or payment alert fields on-device.
     For merchant, prefer the purchased item or subscription name for a single-item receipt; otherwise use the seller. Never use a customer name, billing address, or street address. Return null if uncertain. Categorize the purchase itself and ignore billing section keywords.
-    Return ONLY valid JSON with keys: isReceipt (boolean: false if the text is unrelated to a receipt, invoice, bill, or payment alert), merchant, itemSummary, essentialSummary (one concise sentence summarizing ONLY the essential transaction details like "Debit Alert: GHS 80.00 spent at Makola Fresh Mart on 2026-11-21 via Bank Card. Ref: TXN-882104.", omitting phone status bar, balances, and UI clutter), amountMinor (integer minor units, e.g. GH₵80.00 -> 8000, $12.50 -> 1250), currency (3-letter ISO, default \(fallbackCurrency)), suggestedCategory (Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Income|Refund|Other), confidence (0..1).
+    If the amount is written in both words and digits (such as "ONE HUNDRED AND FIFTY THREE GHANA CEDIS" and "153"), trust the words to get the exact numeric amount.
+    Return ONLY valid JSON with keys: isReceipt (boolean: false if the text is unrelated to a receipt, invoice, bill, or payment alert), merchant, itemSummary, essentialSummary (one concise sentence summarizing ONLY the essential transaction details like "Debit Alert: GHS 80.00 spent at Makola Fresh Mart on 2026-11-21 via Bank Card. Ref: TXN-882104.", omitting phone status bar, balances, and UI clutter), amount (numeric total in major currency units, e.g. 153 or 80.00 or 12.50; DO NOT multiply by 100), currency (3-letter ISO, default \(fallbackCurrency)), suggestedCategory (Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Income|Refund|Other), confidence (0..1).
     Receipt text:
-    \(receiptText.prefix(1200))
+    \(combinedText.prefix(1800))
     """
 
-    #if canImport(FirebaseAILogic)
     if let llmResult = try? await runOnDevicePrompt(prompt),
        let parsed = extractJson(from: llmResult.content) {
       let isVerifiedLocal = llmResult.modelVersion == Self.appleOnDeviceModelId
-      return [
+      let parsedAmountMinor: Int
+      if let amountDouble = parsed["amount"] as? Double, amountDouble > 0 {
+        parsedAmountMinor = Int((amountDouble * 100.0).rounded())
+      } else if let amountInt = parsed["amount"] as? Int, amountInt > 0 {
+        parsedAmountMinor = amountInt * 100
+      } else if let amountStr = parsed["amount"] as? String,
+                let amountDouble = Double(amountStr.trimmingCharacters(in: .whitespacesAndNewlines)),
+                amountDouble > 0 {
+        parsedAmountMinor = Int((amountDouble * 100.0).rounded())
+      } else {
+        parsedAmountMinor = (parsed["amountMinor"] as? Int) ?? 0
+      }
+      var result: [String: Any] = [
         "isReceipt": (parsed["isReceipt"] as? Bool) ?? true,
         "merchant": (parsed["merchant"] as? String) ?? "",
         "itemSummary": (parsed["itemSummary"] as? String) ?? "",
         "essentialSummary": (parsed["essentialSummary"] as? String) ?? "",
-        "amountMinor": (parsed["amountMinor"] as? Int) ?? 0,
+        "amountMinor": parsedAmountMinor,
         "currency": (parsed["currency"] as? String) ?? fallbackCurrency,
         "suggestedCategory": (parsed["suggestedCategory"] as? String) ?? "Other",
         "confidence": (parsed["confidence"] as? Double) ?? 0.85,
+        "extractedText": combinedText,
         "inferenceSource": isVerifiedLocal ? "ON_DEVICE" : "MANUAL",
         "modelName": isVerifiedLocal ? llmResult.modelVersion : NSNull(),
       ]
+      if usedVisionOcr {
+        result["ocrEngine"] = "apple-vision"
+      }
+      return result
     }
 
-    #endif
-
-    return ["inferenceSource": "MANUAL"]
+    // Preserve Apple Vision OCR text so Flutter's deterministic parser can pre-fill fields locally.
+    var fallback: [String: Any] = [
+      "extractedText": combinedText,
+      "inferenceSource": "MANUAL",
+      "statusNote": "Text read on-device with Apple Vision. Review the extracted fields before confirming.",
+    ]
+    if usedVisionOcr {
+      fallback["ocrEngine"] = "apple-vision"
+    }
+    return fallback
   }
 
   func checkPurchaseHybrid(

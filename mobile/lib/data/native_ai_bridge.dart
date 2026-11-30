@@ -152,6 +152,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
     final skipOnDevice = hasImage && allowPhotoCloudFallback && retryPhotoInCloud;
     Map<String, dynamic>? fields;
     String? localPhotoFailure;
+    String? appleVisionText;
     if (!skipOnDevice) {
       try {
         final response = await _channel.invokeMapMethod<String, dynamic>(
@@ -163,7 +164,15 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
           },
         );
         localPhotoFailure = response?['localPhotoFailure'] as String?;
-        if (response?['inferenceSource'] == 'ON_DEVICE') fields = response;
+        if (response?['inferenceSource'] == 'ON_DEVICE') {
+          fields = response;
+        }
+        if (response?['ocrEngine'] == 'apple-vision') {
+          final extracted = (response?['extractedText'] as String?)?.trim();
+          if (extracted != null && extracted.isNotEmpty) {
+            appleVisionText = extracted;
+          }
+        }
       } on MissingPluginException {
         localPhotoFailure = 'unavailable';
       } on PlatformException catch (error) {
@@ -173,6 +182,43 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
 
     var source = fields == null ? InferenceSource.manual : InferenceSource.onDevice;
     var modelName = fields?['modelName'] as String?;
+    if (hasImage && appleVisionText != null && fields?['isReceipt'] != false) {
+      final wordAmount = _extractWordAmountFromText(
+        appleVisionText,
+        fallbackCurrency: fallbackCurrency,
+      );
+      final ocrAmount = extractAmountFromReceiptText(
+        appleVisionText,
+        fallbackCurrency: fallbackCurrency,
+      );
+      final verifiedAmount = _resolveVerifiedVisionAmount(
+        existingAmountMinor: (fields?['amountMinor'] as num?)?.toInt() ?? 0,
+        wordAmount: wordAmount,
+        ocrAmount: ocrAmount,
+      );
+      if (verifiedAmount != null && verifiedAmount.amountMinor > 0) {
+        if (fields == null) {
+          fields = {
+            'isReceipt': true,
+            'merchant': _extractMerchantHint(appleVisionText),
+            'amountMinor': verifiedAmount.amountMinor,
+            'currency': verifiedAmount.currency,
+            'suggestedCategory': _guessCategory(appleVisionText),
+            'confidence': 0.78,
+          };
+          source = InferenceSource.onDevice;
+          modelName = 'apple-vision-ocr';
+        } else {
+          fields = {
+            ...fields,
+            'amountMinor': verifiedAmount.amountMinor,
+            if ((fields['currency'] as String?)?.trim().isEmpty ?? true)
+              'currency': verifiedAmount.currency,
+          };
+        }
+      }
+    }
+
     var cloudFailed = false;
     if (hasImage && allowPhotoCloudFallback &&
         fields?['isReceipt'] != false &&
@@ -478,6 +524,32 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
     }
   }
 
+  static ({int amountMinor, String currency})? _resolveVerifiedVisionAmount({
+    required int existingAmountMinor,
+    ({int amountMinor, String currency})? wordAmount,
+    ({int amountMinor, String currency})? ocrAmount,
+  }) {
+    if (wordAmount != null && wordAmount.amountMinor > 0) {
+      final isPowerOfTenMismatch = existingAmountMinor > 0 &&
+          (wordAmount.amountMinor == existingAmountMinor * 10 ||
+              wordAmount.amountMinor == existingAmountMinor * 100);
+      if (existingAmountMinor <= 0 ||
+          isPowerOfTenMismatch ||
+          ocrAmount?.amountMinor == wordAmount.amountMinor) {
+        return wordAmount;
+      }
+    }
+    if (ocrAmount != null && ocrAmount.amountMinor > 0) {
+      final isPowerOfTenMismatch = existingAmountMinor > 0 &&
+          (ocrAmount.amountMinor == existingAmountMinor * 10 ||
+              ocrAmount.amountMinor == existingAmountMinor * 100);
+      if (existingAmountMinor <= 0 || isPowerOfTenMismatch) {
+        return ocrAmount;
+      }
+    }
+    return null;
+  }
+
   /// Extracts the most likely transaction total and currency from multi-line OCR or alert text.
   static ({int amountMinor, String currency})? extractAmountFromReceiptText(
     String? rawText, {
@@ -492,9 +564,10 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
         .toList();
 
     final priorityRe = RegExp(
-      r'\b(total|order total|grand total|amount|paid|debit|sent|payment|spent|charge|subtotal|price)\b',
+      r'\b(grand total|order total|amount paid|total|amount|paid|debit|sent|payment|spent|charge|price)\b',
       caseSensitive: false,
     );
+    final subtotalRe = RegExp(r'\bsubtotal\b', caseSensitive: false);
     final balanceRe = RegExp(
       r'\b(balance|available|remaining|bal)\b',
       caseSensitive: false,
@@ -504,16 +577,18 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
       String line, {
       required bool requireCurrencyOrDecimal,
     }) {
-      // Strip timestamps, dates, percentages, and ref codes before scanning numbers.
+      // Strip timestamps, dates, phone numbers, percentages, and ref codes before scanning numbers.
       final cleaned = line
           .replaceAll(RegExp(r'\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:[AP]M)?\b', caseSensitive: false), ' ')
           .replaceAll(RegExp(r'\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b'), ' ')
           .replaceAll(RegExp(r'\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b'), ' ')
+          .replaceAll(RegExp(r'\+\d[\d\s\-]{7,}'), ' ')
+          .replaceAll(RegExp(r'\b0\d{2,3}[\s\-]?\d{3}[\s\-]?\d{4}\b'), ' ')
           .replaceAll(RegExp(r'\b\d+(?:\.\d+)?%'), ' ')
           .replaceAll(RegExp(r'\b(?:ref|txn|id|receipt)\s*[:#-]?\s*[A-Z0-9-]+\b', caseSensitive: false), ' ');
 
       final prefixMatch = RegExp(
-        r'(GH[₵¢]|GHS|USD|\$|EUR|€|GBP|£|NGN|₦|KES|KSh)\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?',
+        r'(GH[₵¢]|GHC|GHS|USD|\$|EUR|€|GBP|£|NGN|₦|KES|KSh|[₵¢])\s*[:\-]?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?',
         caseSensitive: false,
       ).firstMatch(cleaned);
       if (prefixMatch != null) {
@@ -522,7 +597,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
       }
 
       final suffixMatch = RegExp(
-        r'(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?\s*(GHS|USD|EUR|GBP|NGN|KES)\b',
+        r'(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?\s*(GHS|GHC|USD|EUR|GBP|NGN|KES)\b',
         caseSensitive: false,
       ).firstMatch(cleaned);
       if (suffixMatch != null) {
@@ -532,7 +607,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
 
       final decimalMatch = RegExp(
         r'(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})\b',
-      ).firstMatch(cleaned);
+      ).allMatches(cleaned).lastOrNull;
       if (decimalMatch != null) {
         return _buildMoney(
           decimalMatch.group(1)!,
@@ -554,27 +629,102 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
       return null;
     }
 
-    // 1. Prefer lines with explicit payment/total keywords (excluding balance lines).
-    for (final line in lines.reversed) {
-      if (priorityRe.hasMatch(line) && !balanceRe.hasMatch(line)) {
-        final found = parseLineAmount(line, requireCurrencyOrDecimal: false);
-        if (found != null && found.amountMinor > 0) return found;
+    // 1. Prefer lines with explicit payment/total keywords (and adjacent value line if split).
+    for (var i = lines.length - 1; i >= 0; i--) {
+      final line = lines[i];
+      if ((priorityRe.hasMatch(line) || subtotalRe.hasMatch(line)) && !balanceRe.hasMatch(line)) {
+        final sameLine = parseLineAmount(line, requireCurrencyOrDecimal: false);
+        if (sameLine != null && sameLine.amountMinor > 0) return sameLine;
+        if (i + 1 < lines.length && !balanceRe.hasMatch(lines[i + 1])) {
+          final nextLine = parseLineAmount(lines[i + 1], requireCurrencyOrDecimal: true);
+          if (nextLine != null && nextLine.amountMinor > 0) return nextLine;
+        }
       }
     }
 
-    // 2. Next check lines with explicit currency symbols or decimals (excluding balance lines).
-    for (final line in lines) {
+    // 2. Check written-out English amounts (e.g. "ONE HUNDRED AND FIFTY THREE GHANA CEDIS").
+    final wordAmount = _extractWordAmountFromText(rawText, fallbackCurrency: fallbackCurrency);
+    if (wordAmount != null && wordAmount.amountMinor > 0) return wordAmount;
+
+    // 3. Check lines with explicit currency symbols or decimals from bottom up (excluding balance lines).
+    for (final line in lines.reversed) {
       if (!balanceRe.hasMatch(line)) {
         final found = parseLineAmount(line, requireCurrencyOrDecimal: true);
         if (found != null && found.amountMinor > 0) return found;
       }
     }
 
-    // 3. Do not treat bare status-bar numbers/clocks as transaction amounts.
+    // 4. Do not treat bare status-bar numbers/clocks as transaction amounts.
     if (lines.length == 1 && looksLikeReceiptOrTransaction(lines.first)) {
       return parseLineAmount(lines.first, requireCurrencyOrDecimal: false);
     }
     return null;
+  }
+
+  static ({int amountMinor, String currency})? _extractWordAmountFromText(
+    String rawText, {
+    required String fallbackCurrency,
+  }) {
+    final normalized = rawText
+        .toLowerCase()
+        .replaceAll(RegExp(r'[-/]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ');
+    const wordValues = <String, int>{
+      'zero': 0, 'one': 1, 'two': 2, 'three': 3, 'four': 4,
+      'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9,
+      'ten': 10, 'eleven': 11, 'twelve': 12, 'thirteen': 13, 'fourteen': 14,
+      'fifteen': 15, 'sixteen': 16, 'seventeen': 17, 'eighteen': 18, 'nineteen': 19,
+      'twenty': 20, 'thirty': 30, 'forty': 40, 'fifty': 50,
+      'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90,
+    };
+
+    int? parseWords(String phrase) {
+      var total = 0;
+      var current = 0;
+      var matchedAny = false;
+      for (final token in phrase.trim().split(RegExp(r'\s+'))) {
+        if (token.isEmpty || token == 'and' || token == 'only') continue;
+        final unit = wordValues[token];
+        if (unit != null) {
+          current += unit;
+          matchedAny = true;
+        } else if (token == 'hundred') {
+          current = (current == 0 ? 1 : current) * 100;
+          matchedAny = true;
+        } else if (token == 'thousand') {
+          total += (current == 0 ? 1 : current) * 1000;
+          current = 0;
+          matchedAny = true;
+        } else if (token == 'million') {
+          total += (current == 0 ? 1 : current) * 1000000;
+          current = 0;
+          matchedAny = true;
+        } else {
+          return null;
+        }
+      }
+      return matchedAny ? total + current : null;
+    }
+
+    const numWord =
+        r'(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|and)';
+    final pattern = RegExp(
+      '\\b($numWord(?:\\s+$numWord)*)\\s+'
+      r'(ghana\s+cedis?|cedis?|ghs|dollars?|usd|pounds?|euros?|naira|shillings?)'
+      '(?:\\s+(?:and\\s+)?($numWord(?:\\s+$numWord)*)\\s+(?:pesewas?|cents?|pence|kobo))?\\b',
+    );
+    final match = pattern.firstMatch(normalized);
+    if (match == null) return null;
+
+    final major = parseWords(match.group(1)!);
+    if (major == null || major <= 0) return null;
+    final subGroup = match.group(3);
+    final minor = subGroup == null ? 0 : (parseWords(subGroup) ?? 0);
+    if (minor < 0 || minor >= 100) return null;
+
+    final currencyPhrase = match.group(2)!;
+    final currency = _detectCurrencyInText(currencyPhrase, fallbackCurrency);
+    return (amountMinor: major * 100 + minor, currency: currency);
   }
 
   static ({int amountMinor, String currency})? _buildMoney(
@@ -590,7 +740,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
 
   static String _normalizeCurrencyToken(String token, String fallbackCurrency) {
     final upper = token.toUpperCase();
-    if (upper.startsWith('GH')) return 'GHS';
+    if (upper.startsWith('GH') || upper == '₵' || upper == '¢') return 'GHS';
     if (upper == 'USD' || upper == r'$') return 'USD';
     if (upper == 'EUR' || upper == '€') return 'EUR';
     if (upper == 'GBP' || upper == '£') return 'GBP';
@@ -600,12 +750,12 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
   }
 
   static String _detectCurrencyInText(String text, String fallbackCurrency) {
-    if (RegExp(r'GH[₵¢]|GHS|cedi', caseSensitive: false).hasMatch(text)) return 'GHS';
-    if (RegExp(r'USD|\$', caseSensitive: false).hasMatch(text)) return 'USD';
-    if (RegExp(r'EUR|€', caseSensitive: false).hasMatch(text)) return 'EUR';
-    if (RegExp(r'GBP|£', caseSensitive: false).hasMatch(text)) return 'GBP';
-    if (RegExp(r'NGN|₦', caseSensitive: false).hasMatch(text)) return 'NGN';
-    if (RegExp(r'KES|KSh', caseSensitive: false).hasMatch(text)) return 'KES';
+    if (RegExp(r'GH[₵¢]|GHC|GHS|cedi|[₵¢]', caseSensitive: false).hasMatch(text)) return 'GHS';
+    if (RegExp(r'USD|dollar|\$', caseSensitive: false).hasMatch(text)) return 'USD';
+    if (RegExp(r'EUR|euro|€', caseSensitive: false).hasMatch(text)) return 'EUR';
+    if (RegExp(r'GBP|pound|£', caseSensitive: false).hasMatch(text)) return 'GBP';
+    if (RegExp(r'NGN|naira|₦', caseSensitive: false).hasMatch(text)) return 'NGN';
+    if (RegExp(r'KES|KSh|shilling', caseSensitive: false).hasMatch(text)) return 'KES';
     return fallbackCurrency.toUpperCase();
   }
 
@@ -613,7 +763,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
   static bool looksLikeReceiptOrTransaction(String text) {
     if (text.trim().isEmpty) return false;
     return RegExp(
-      r'(GH[₵¢]|GHS|USD|\$|EUR|€|GBP|£|NGN|₦|KES|KSh|\b(receipt|invoice|order|total|subtotal|amount|paid|debit|credit|sent|transfer|momo|mobile money|payment|spent|transaction|merchant|store|checkout|price|tax|vat|ref)\b)',
+      r'(GH[₵¢]|GHC|GHS|USD|\$|EUR|€|GBP|£|NGN|₦|KES|KSh|[₵¢]|\b(receipt|invoice|order|total|subtotal|amount|paid|debit|credit|sent|transfer|momo|mobile money|payment|spent|transaction|merchant|store|checkout|price|tax|vat|ref|cedis?)\b)',
       caseSensitive: false,
     ).hasMatch(text);
   }
