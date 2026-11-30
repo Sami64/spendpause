@@ -3,12 +3,22 @@ import { describe, it, expect } from 'vitest';
 import { formatMinorUnits, parseCurrencyAmountToMinor } from '../src/core/money';
 import { sanitizeCheckoutItems, sanitizeCheckoutPayload } from '../src/core/sanitizer';
 import { calculateBudgetImpact } from '../src/core/budgetMath';
-import { resolveCheckoutTotal } from '../src/core/checkoutTotal';
+import { checkoutPriceTokens, resolveCheckoutTotal } from '../src/core/checkoutTotal';
 import { extractLabeledAmountFromText } from '../src/core/checkoutDetector';
-import { needsSearchProduct, parsePriceSearchText } from '../src/core/priceSearch';
+import { checkoutSearchTitle, needsSearchProduct, parsePriceSearchText } from '../src/core/priceSearch';
 import type { BudgetSummarySync } from '../src/core/types';
 
 describe('Money minor units & formatting', () => {
+  it('reads the labelled cart subtotal before applicable taxes', () => {
+    const text = 'Subtotal (1 item)\n$31.49\nBefore applicable taxes\nCheckout';
+    const subtotal = extractLabeledAmountFromText(text, /\bsubtotal\b/i);
+    expect(checkoutPriceTokens(subtotal)).toEqual(['$31.49']);
+    expect(parseCurrencyAmountToMinor(checkoutPriceTokens(subtotal)[0], 'USD')).toEqual({
+      amountMinor: 3149,
+      currency: 'USD',
+    });
+  });
+
   it('formats GHS amounts cleanly without trailing .00', () => {
     expect(formatMinorUnits(70000, 'GHS')).toBe('GH₵\u00a0700');
     expect(formatMinorUnits(12500, 'GHC')).toBe('GH₵\u00a0125');
@@ -43,6 +53,13 @@ describe('Price search', () => {
   it('asks for a product when checkout only provides a generic title', () => {
     expect(needsSearchProduct('Jumia Ghana Checkout Order')).toBe(true);
     expect(needsSearchProduct('Studio Lite earbuds')).toBe(false);
+  });
+
+  it('keeps Xbox price searches on the matching platform', () => {
+    expect(checkoutSearchTitle('Cyberpunk 2077', 'https://www.xbox.com/en-US/checkout'))
+      .toBe('Cyberpunk 2077 for Xbox');
+    expect(checkoutSearchTitle('Cyberpunk 2077', 'https://example.test/checkout'))
+      .toBe('Cyberpunk 2077');
   });
 
   it('reads new offer headings and previously saved bullet lists', () => {
@@ -280,8 +297,8 @@ it('retains the currency printed on non-USD checkouts', () => {
 it('uses a reference-rate estimate for a foreign-currency checkout projection', async () => {
   const summary: BudgetSummarySync = {
     ownerUid: 'test-owner', revision: 1,
-    currency: 'GHS', trackedBalanceMinor: 100000, upcomingBillsTotalMinor: 0,
-    projectedAfterBillsMinor: null, sharingEnabled: true,
+    currency: 'GHS', trackedBalanceMinor: 100000, upcomingBillsTotalMinor: 10000,
+    projectedAfterBillsMinor: 90000, sharingEnabled: true,
     categories: [], updatedAt: new Date().toISOString(),
   };
   const impact = await estimateCheckoutImpact({
@@ -293,4 +310,5 @@ it('uses a reference-rate estimate for a foreign-currency checkout projection', 
   expect(impact.conversionEstimated).toBe(true);
   expect(impact.currency).toBe('GHS');
   expect(impact.projectedAfterPurchaseMinor).toBe(92500);
+  expect(impact.projectedAfterBillsAndPurchaseMinor).toBe(82500);
 });

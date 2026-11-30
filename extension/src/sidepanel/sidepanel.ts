@@ -12,7 +12,7 @@ import { estimateCheckoutImpact } from '../core/budgetEstimate';
 import { calculateBudgetImpact } from '../core/budgetMath';
 import { ONBOARDING_COMPLETE_KEY } from '../core/onboarding';
 import { formatMinorUnits, normalizeCurrencyCode, parseCurrencyAmountToMinor } from '../core/money';
-import { needsSearchProduct, parsePriceSearchText, searchSourceUrl, type PriceSearchDraft } from '../core/priceSearch';
+import { checkoutSearchTitle, needsSearchProduct, parsePriceSearchText, searchSourceUrl, type PriceSearchDraft } from '../core/priceSearch';
 import type {
   BudgetImpactProjection,
   BudgetSummarySync,
@@ -319,7 +319,7 @@ async function renderLiveCheckoutCard(): Promise<void> {
   const model = checkoutModelLabel(parsed);
   const needsTotal = parsed.needsManualTotal || parsed.amountMinor === null;
   const total = parsed.amountMinor === null ? '' : formatMinorUnits(parsed.amountMinor, parsed.currency);
-  const remaining = impact?.projectedAfterPurchaseMinor;
+  const remaining = impact?.projectedAfterBillsAndPurchaseMinor;
   const remainingBalance = impact && remaining != null ? formatMinorUnits(remaining, impact.currency) : '';
   const category = impact?.matchedCategory;
   const note = impact?.hasBudgetSummary ? impact.staleReason : null;
@@ -333,10 +333,10 @@ async function renderLiveCheckoutCard(): Promise<void> {
         <button type="submit" class="btn primary">Confirm total</button>
       </form>` : `
       <div>
-        <p class="metric-label">Checkout total</p>
+        <p class="metric-label">${parsed.cartSubtotal ? 'Cart subtotal · before tax and fees' : 'Checkout total'}</p>
         <p class="big-amount checkout-amount">${escapeHtml(total)}</p>
         ${impact?.conversionEstimated ? `<p class="muted">Estimated in ${escapeHtml(impact.currency)} · ${escapeHtml(formatMinorUnits(impact.purchaseAmountMinor, impact.currency))}</p>` : ''}
-        ${remainingBalance ? `<p class="muted">Balance after purchase <strong class="${(remaining ?? 0) < 0 ? 'danger' : ''}">${escapeHtml(remainingBalance)}</strong></p>` : ''}
+        ${remainingBalance ? `<p class="muted">${parsed.cartSubtotal ? 'Estimated after subtotal and bills' : 'After purchase and tracked bills'} <strong class="${(remaining ?? 0) < 0 ? 'danger' : ''}">${escapeHtml(remainingBalance)}</strong></p>` : ''}
       </div>`}
     ${!needsTotal && category ? `<p class="${category.overLimitByMinor > 0 ? 'inline-note danger' : 'muted'}">
       ${escapeHtml(formatMinorUnits(Math.abs(category.remainingAfterMinor), impact!.currency))}
@@ -346,7 +346,7 @@ async function renderLiveCheckoutCard(): Promise<void> {
     ${model ? `<p class="muted">${escapeHtml(model)}</p>` : ''}
     ${model && parsed.fallbackReason ? `<p class="muted">${escapeHtml(parsed.fallbackReason)}</p>` : ''}
     ${needsTotal ? '' : `<div class="checkout-actions">
-      <button id="btn-live-pause" type="button" class="btn primary">Wait 24 hours</button>
+      ${parsed.cartSubtotal ? '' : '<button id="btn-live-pause" type="button" class="btn primary">Wait 24 hours</button>'}
       <button id="btn-live-cheaper" type="button" class="btn secondary">Find lower prices</button>
     </div>`}
     <p id="live-action-feedback" class="status-text" role="status"></p>
@@ -396,7 +396,7 @@ async function renderLiveCheckoutCard(): Promise<void> {
         updatedAt: now.toISOString(),
       });
       pause.textContent = 'Paused';
-      feedback.textContent = saved.synced ? 'Saved to your phone for 24 hours.' : 'Saved here for 24 hours.';
+      feedback.textContent = saved.synced ? 'Synced to SpendPause. Open Paused purchases on your phone.' : 'Paused in Chrome · Waiting to sync to your phone.';
       await renderPausedItems();
     } catch {
       feedback.textContent = 'Couldn’t pause this purchase. Try again.';
@@ -417,7 +417,7 @@ async function renderLiveCheckoutCard(): Promise<void> {
         showPriceSearchDraft(draft);
         focusPriceSearch(items.length > 1 ? 'price-search-item-0' : 'price-search-product');
       } else {
-        await searchForPrices(title, draft);
+        await searchForPrices(checkoutSearchTitle(title, live.url), draft);
       }
     } catch {
       feedback.textContent = 'Couldn’t search for prices. Try again.';

@@ -1,10 +1,11 @@
 import { checkoutPriceTokens } from './checkoutTotal';
-import { parseCurrencyAmountToMinor } from './money';
+import { formatMinorUnits, parseCurrencyAmountToMinor } from './money';
 import { sanitizeCheckoutItems, sanitizeCheckoutPayload } from './sanitizer';
 import type { CheckoutLineItem, SanitizedCheckoutPayload } from './types';
 
 export interface DetectedCheckout {
   isCheckout: boolean;
+  cartSubtotal?: boolean;
   fingerprint: string;
   payload: SanitizedCheckoutPayload;
   items: CheckoutLineItem[];
@@ -61,7 +62,7 @@ function findCheckoutItems(doc: Document, summary: HTMLElement, host: string, cu
     : isOraimo ? '.product-title' : '[data-item-title], .order-item-title, .line-item-title';
   const priceSelector = isJumia ? 'p.-ptxs.-gy5'
     : isOraimo ? '.product-price' : '[data-item-price], .order-item-price, .line-item-price';
-  return sanitizeCheckoutItems(Array.from(rows).filter(isElementVisible).map((row) => {
+  const items = sanitizeCheckoutItems(Array.from(rows).filter(isElementVisible).map((row) => {
     const label = row.querySelector<HTMLElement>(titleSelector);
     const price = row.querySelector<HTMLElement>(priceSelector);
     const image = isJumia ? row.querySelector<HTMLImageElement>('img[alt]') : null;
@@ -69,6 +70,50 @@ function findCheckoutItems(doc: Document, summary: HTMLElement, host: string, cu
     const amount = price ? parseCurrencyAmountToMinor(price.textContent ?? '', currency) : null;
     return { title, currency: amount?.currency ?? currency, amountMinor: amount?.amountMinor ?? null };
   }));
+  if (items.length) return items;
+  // Checkouts can render line items in a separate region from the order total.
+  const isItemsHeading = /^(?:items in your order|order items|items in your cart)\b/i;
+  const heading = Array.from(doc.querySelectorAll<HTMLElement>('h1, h2, h3, h4, [role="heading"], strong, span, div'))
+    .find((el) => (el.textContent?.trim().length ?? 0) <= 65 &&
+      isItemsHeading.test(el.textContent?.trim() ?? '') && isElementVisible(el));
+  const productPath = /\/(?:games\/store|products?|product-detail|p|item|dp)\/[^/?#]+/i;
+  const utilityTitle = /^(?:edit|view|change|remove)\s|^(?:learn more|checkout|cart)$/i;
+  const links = Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href]'));
+  const scope = heading?.parentElement?.parentElement?.parentElement?.parentElement;
+  const candidates = new Map<string, CheckoutLineItem>();
+
+  for (const link of links) {
+    const title = (link.innerText || link.textContent || '').trim();
+    const path = URL.parse(link.href, doc.URL)?.pathname ?? '';
+    const isProductLink = productPath.test(path);
+    const inItemsSection = Boolean(heading && scope?.contains(link) &&
+      (heading.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING));
+    if (!title || title.length > 160 || !isElementVisible(link) ||
+        utilityTitle.test(title) || (!isProductLink && !inItemsSection)) continue;
+    if (link.closest('header, footer, nav, [role="navigation"], address')) continue;
+
+    let item: CheckoutLineItem | null = null;
+    for (let row = link.parentElement, depth = 0; row && depth < 6;
+      row = row.parentElement, depth++) {
+      if (!isSafeSummaryContainer(row) || row === doc.body) break;
+      const text = row.innerText || row.textContent || '';
+      if (text.length > 1100 || /\b(?:order total|order summary|payment method|billing address)\b/i.test(text)) break;
+      const otherProduct = Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href]'))
+        .some((other) => other !== link && productPath.test(URL.parse(other.href, doc.URL)?.pathname ?? '') &&
+          other.href !== link.href && Boolean(other.textContent?.trim()));
+      if (otherProduct) break;
+      const prices = checkoutPriceTokens(text);
+      const price = parseCurrencyAmountToMinor(prices.at(-1) ?? '', currency);
+      if (!price) continue;
+      item = { title, currency: price.currency, amountMinor: price.amountMinor };
+      break;
+    }
+    if (item || (isProductLink && inItemsSection)) {
+      candidates.set(title, item ?? { title, currency, amountMinor: null });
+    }
+  }
+  return sanitizeCheckoutItems([...candidates.values()]);
+
 }
 
 function findOrderSummaryElement(doc: Document, isOraimo: boolean): {
@@ -290,11 +335,12 @@ export function detectCheckoutFromDocument(
     pageTypeAttr === 'checkout' ||
     Boolean(summaryCandidate && (hasPlaceOrderCta || looksLikeCheckoutUrl)) ||
     (looksLikeCheckoutUrl && hasPlaceOrderCta);
+  const isCart = !isGenuineCheckout && /\/cart\/?$/i.test(parsedUrl.pathname);
   const visiblePrices = isGenuineCheckout ? [] : collectVisiblePriceEvidence(doc);
 
   const hasCheckoutEvidence = visiblePrices.some((line) => STRONG_PAYMENT_CUE.test(line))
     || (visiblePrices.length > 0 && (hasPlaceOrderCta || looksLikeCheckoutUrl));
-  if (!manual && !isGenuineCheckout && !hasCheckoutEvidence) {
+  if (!manual && !isGenuineCheckout && !isCart && !hasCheckoutEvidence) {
     return null;
   }
 
@@ -390,9 +436,13 @@ export function detectCheckoutFromDocument(
         ? 'USD'
         : 'GHS';
 
-  const subtotalParsed = parseCurrencyAmountToMinor(subtotalText, defaultCurrency);
+  const subtotalPrices = checkoutPriceTokens(subtotalText);
+  const subtotalParsed = subtotalPrices.length === 1
+    ? parseCurrencyAmountToMinor(subtotalPrices[0], defaultCurrency)
+    : isCart ? null : parseCurrencyAmountToMinor(subtotalText, defaultCurrency);
   const shippingParsed = parseCurrencyAmountToMinor(shippingText, defaultCurrency);
   const discountParsed = parseCurrencyAmountToMinor(discountText, defaultCurrency);
+  if (isCart && (!subtotalParsed || subtotalParsed.amountMinor <= 0)) return null;
   const totalParsed = isGenuineCheckout ? parseCurrencyAmountToMinor(totalText, defaultCurrency) : null;
 
   const currency =
@@ -407,8 +457,9 @@ export function detectCheckoutFromDocument(
 
   const summaryLines = [
     isGenuineCheckout ? 'Order Summary' : 'Visible price evidence',
-    ...(isGenuineCheckout ? [productTitle] : []),
-    isGenuineCheckout && subtotalText ? `Subtotal: ${subtotalText}` : '',
+    ...(isGenuineCheckout || isCart ? [productTitle] : []),
+    ...items.map((item) => `Item: ${item.title}${item.amountMinor === null ? '' : ` · ${formatMinorUnits(item.amountMinor, item.currency)}`}`),
+    (isGenuineCheckout || isCart) && subtotalText ? `Subtotal: ${subtotalText}` : '',
     isGenuineCheckout && shippingText ? `Shipping: ${shippingText}` : '',
     isGenuineCheckout && taxText ? `Tax: ${taxText}` : '',
     isGenuineCheckout && discountText ? `Discount: ${discountText}` : '',
@@ -420,9 +471,9 @@ export function detectCheckoutFromDocument(
 
   const payload = sanitizeCheckoutPayload({
     merchantName,
-    productTitle: isGenuineCheckout ? productTitle : `${defaultBrand} Checkout Order`,
+    productTitle: isGenuineCheckout || isCart ? productTitle : `${defaultBrand} Checkout Order`,
     currency,
-    subtotalMinor: isGenuineCheckout ? subtotalParsed?.amountMinor ?? null : null,
+    subtotalMinor: isGenuineCheckout || isCart ? subtotalParsed?.amountMinor ?? null : null,
     shippingMinor: isGenuineCheckout ? shippingParsed?.amountMinor ?? null : null,
     discountMinor: isGenuineCheckout ? discountParsed?.amountMinor ?? null : null,
     totalMinor: totalParsed?.amountMinor ?? null,
@@ -431,6 +482,7 @@ export function detectCheckoutFromDocument(
 
   const fingerprint = [
     parsedUrl.origin,
+    parsedUrl.pathname,
     payload.merchantName,
     payload.productTitle,
     payload.currency,
@@ -446,7 +498,8 @@ export function detectCheckoutFromDocument(
     isCheckout: true,
     fingerprint,
     payload,
-    items: isGenuineCheckout ? items : [],
+    cartSubtotal: isCart,
+    items: isGenuineCheckout || isCart ? items : [],
     needsManualTotal: payload.totalMinor === null,
     hasExplicitAnchor,
     anchorElement: hasExplicitAnchor ? summaryCandidate : null,

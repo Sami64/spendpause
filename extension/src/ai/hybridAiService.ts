@@ -177,9 +177,10 @@ function buildCheckoutPrompt(payload: SanitizedCheckoutPayload): string {
     'Extract structured purchase check fields from ONLY the Visible summary below.',
     'Return ONLY valid JSON with keys: isCheckout (boolean, false only for non-checkout pages; a checkout may have an unknown total), productTitle (string), merchantName (string), amountMinor (integer minor units or null if uncertain/range), currency (3-letter ISO code), suggestedCategory (one of: Groceries, Shopping, Transport, Dining, Bills & Utilities, Health, Entertainment, Other), confidence (number 0..1).',
     'Rules:',
+    '- Use the exact purchased product name from an Item line when present. A merchant or checkout label is not a product name.',
     '- Identify the final payable amount using the visible payment or order cues, including labels like Pay now, then read the exact amount from the Visible summary and convert major units to integer minor units by multiplying by 100 (remove decimal point).',
     '- Use "Shopping" for retail items such as electronics, consoles, earbuds, headphones, clothing, shoes, home goods, and general e-commerce orders.',
-    '- Use "Entertainment" only for streaming subscriptions, movies, concerts, or digital-only tickets.',
+    '- Use "Entertainment" only for streaming subscriptions, video games, movies, concerts, or digital-only tickets.',
     '- If the total is a range or says calculated later, set amountMinor to null and confidence <= 0.4.',
     '- NEVER invent, guess, or copy numbers not explicitly written in the Visible summary.',
     '',
@@ -427,7 +428,7 @@ export async function findCheaperOptionsWithSearch(params: {
     const prompt = [
       `Use Google Search to find up to 3 ${reference ? 'lower-priced' : 'matching'} listings for this exact product: ${safeTitle}.`,
       `${reference ? `Compare to the current item price of ${reference}.` : `Find listings priced in ${currency}.`}${currency === 'GHS' ? ' Prefer sellers that ship within Ghana.' : ''}`,
-      'Match the model, variant and intended user when stated. Only include specific listings whose own product page confirms the price. Cite that product page in the same block, not a store homepage or category page. Note any delivery cost separately.',
+      'Match the model, variant, platform and edition when stated. For digital games, compare the same platform license and exclude account sales, subscriptions, region-locked keys without a known region match, and other editions. Only include specific listings whose own product page confirms the price. Cite that product page in the same block, not a store homepage or category page. Note any delivery cost separately.',
       'Use three lines per listing: "### Store — product", "Price: amount with currency", and "Note: one short sentence". If there are no verified matches, say so in one sentence.',
     ].join('\n');
 

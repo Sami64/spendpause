@@ -233,6 +233,7 @@ export async function savePausedPurchaseItem(
 ): Promise<{ saved: PausedPurchaseItem; synced: boolean }> {
   const { app } = ensureFirebaseRuntime();
   const auth = getAuth(app);
+  await auth.authStateReady();
   const storedProfile = await getStoredAuthProfile();
   const ownerUid = auth.currentUser?.uid ?? storedProfile?.uid ?? 'local-unpaired';
 

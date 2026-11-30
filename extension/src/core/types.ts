@@ -55,6 +55,7 @@ export interface SanitizedCheckoutPayload {
 }
 
 export interface ParsedPurchaseCheck {
+  cartSubtotal?: boolean;
   isCheckout?: boolean;
   productTitle: string;
   merchantName: string;

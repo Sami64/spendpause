@@ -63,6 +63,11 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.controller.sync.isSignedIn) {
+        unawaited(_pullFromChrome(fromButton: false));
+      }
+    });
     _countdownTicker = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
@@ -74,8 +79,9 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
     super.dispose();
   }
 
-  Future<void> _pullFromChrome() async {
-    HapticFeedback.selectionClick();
+  Future<void> _pullFromChrome({bool fromButton = true}) async {
+    if (_syncing) return;
+    if (fromButton) HapticFeedback.selectionClick();
     setState(() => _syncing = true);
     await widget.controller.pullSyncedPausedItemsFromChrome();
     if (mounted) {

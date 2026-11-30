@@ -12,6 +12,7 @@ let dismissedForFingerprint: string | null = null;
 let pendingDebounceTimer: number | null = null;
 let appearance = 'system';
 let lastParsedCheck: ParsedPurchaseCheck | null = null;
+let embeddedCheckoutUrl: string | null = null;
 
 async function safeSendMessage(message: Record<string, unknown>): Promise<any> {
   try {
@@ -24,7 +25,7 @@ async function safeSendMessage(message: Record<string, unknown>): Promise<any> {
   }
 }
 
-function createCardHost(anchorElement: HTMLElement | null): HTMLElement {
+function createCardHost(): HTMLElement {
   const existing = document.getElementById(CARD_HOST_ID);
   if (existing) return existing;
 
@@ -32,19 +33,16 @@ function createCardHost(anchorElement: HTMLElement | null): HTMLElement {
   host.id = CARD_HOST_ID;
   host.setAttribute('data-spendpause-widget', 'true');
   host.dataset.appearance = appearance;
-
-  if (anchorElement && anchorElement.isConnected && anchorElement.parentElement) {
-    anchorElement.insertAdjacentElement('afterend', host);
-  } else {
-    // Floating card stays above React/overflow:hidden layouts and out of payment fields
-    host.style.position = 'fixed';
-    host.style.bottom = '20px';
-    host.style.right = '20px';
-    host.style.zIndex = '2147483645';
-    host.style.width = 'min(360px, calc(100vw - 40px))';
-    document.body.appendChild(host);
-  }
-
+  Object.assign(host.style, {
+    position: 'fixed',
+    bottom: 'max(16px, env(safe-area-inset-bottom))',
+    right: 'max(16px, env(safe-area-inset-right))',
+    zIndex: '2147483645',
+    width: 'min(360px, calc(100vw - 32px))',
+    maxHeight: 'calc(100dvh - 32px)',
+    overflowY: 'auto',
+  });
+  document.documentElement.appendChild(host);
   return host;
 }
 
@@ -74,7 +72,7 @@ function renderCard(params: {
   fingerprint: string;
 }): void {
   requestAnimationFrame(() => {
-    const host = createCardHost(params.anchorElement);
+    const host = createCardHost();
     const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
 
     const styles = `
@@ -194,7 +192,7 @@ function renderCard(params: {
 
     const needsTotal = parsed.needsManualTotal || parsed.amountMinor === null;
     const total = parsed.amountMinor === null ? '' : formatMinorUnits(parsed.amountMinor, parsed.currency);
-    const remaining = impact?.projectedAfterPurchaseMinor;
+    const remaining = impact?.projectedAfterBillsAndPurchaseMinor;
     const remainingBalance = impact && remaining != null ? formatMinorUnits(remaining, impact.currency) : '';
     const limit = impact?.matchedCategory;
     const note = impact?.sharingRevoked
@@ -222,10 +220,10 @@ function renderCard(params: {
             </div>
           </form>` : `
           <div class="sp-metric">
-            <p class="sp-sub">Checkout total</p>
+            <p class="sp-sub">${parsed.cartSubtotal ? 'Cart subtotal · before tax and fees' : 'Checkout total'}</p>
             <p class="sp-impact">${escapeHtml(total)}</p>
             ${impact?.conversionEstimated ? `<p class="sp-sub">Estimated in ${escapeHtml(impact.currency)} · ${escapeHtml(formatMinorUnits(impact.purchaseAmountMinor, impact.currency))}</p>` : ''}
-            ${remainingBalance ? `<p class="sp-sub">Balance after purchase <strong class="${(remaining ?? 0) < 0 ? 'warn' : ''}">${escapeHtml(remainingBalance)}</strong></p>` : ''}
+            ${remainingBalance ? `<p class="sp-sub">${parsed.cartSubtotal ? 'Estimated after subtotal and bills' : 'After purchase and tracked bills'} <strong class="${(remaining ?? 0) < 0 ? 'warn' : ''}">${escapeHtml(remainingBalance)}</strong></p>` : ''}
           </div>`}
         ${!needsTotal && limit ? `<p class="sp-alert ${limit.overLimitByMinor > 0 ? 'danger' : 'ok'}">
           ${escapeHtml(formatMinorUnits(Math.abs(limit.remainingAfterMinor), impact!.currency))}
@@ -234,7 +232,7 @@ function renderCard(params: {
         ${note && !needsTotal ? `<p class="sp-alert">${escapeHtml(note)}</p>` : ''}
         <p id="sp-feedback" role="status" class="sp-alert sp-feedback">${escapeHtml(params.statusBanner ?? '')}</p>
         ${needsTotal ? '' : `<div class="sp-actions">
-          <button type="button" class="sp-btn sp-btn-primary" id="sp-wait-24h" ${paused ? 'disabled' : ''}>${paused ? 'Paused' : 'Wait 24 hours'}</button>
+          ${parsed.cartSubtotal ? '' : `<button type="button" class="sp-btn sp-btn-primary" id="sp-wait-24h" ${paused ? 'disabled' : ''}>${paused ? 'Paused' : 'Wait 24 hours'}</button>`}
           <button type="button" class="sp-btn sp-btn-secondary" id="sp-continue">Continue</button>
           <button type="button" class="sp-btn sp-btn-ghost" id="sp-cheaper">Find lower prices</button>
         </div>`}
@@ -327,7 +325,7 @@ function renderCard(params: {
           impact,
           fingerprint: params.fingerprint,
           paused: true,
-          statusBanner: response.synced ? 'Saved to your phone.' : 'Saved here for 24 hours.',
+          statusBanner: response.synced ? 'Synced to SpendPause. Open Paused purchases on your phone.' : 'Paused in Chrome · Waiting to sync to your phone.',
         });
       } else {
         wait.disabled = false;
@@ -350,9 +348,9 @@ function renderCard(params: {
       if (feedback) {
         feedback.textContent = response?.chooseItem ? 'Pick an item in SpendPause.' : response?.needsProduct
           ? 'Add the product name in SpendPause.'
-          : response?.ok && !response.searchResult?.errorMessage
-            ? 'See what we found in SpendPause.'
-            : 'Couldn’t search for prices. Try again.';
+          : response?.searchResult?.errorMessage ?? (response?.ok
+            ? 'See price search results in the SpendPause side panel.'
+            : 'Couldn’t search for prices. Try again.');
       }
       search.disabled = false;
     });
@@ -390,7 +388,9 @@ async function evaluateCurrentPage(force = false): Promise<void> {
 
   if (window.location.href !== pageUrl) return;
 
+  if (embeddedCheckoutUrl !== pageUrl) embeddedCheckoutUrl = null;
   if (!detected) {
+    if (embeddedCheckoutUrl === pageUrl) return;
     if (manualPageUrl === pageUrl) return;
     removeCard();
     lastCheckedFingerprint = null;
@@ -407,7 +407,7 @@ async function evaluateCurrentPage(force = false): Promise<void> {
 
   const check = ++activeCheck;
   lastCheckedFingerprint = detected.fingerprint;
-  renderCard({
+  if (window === window.top) renderCard({
     anchorElement: detected.anchorElement,
     loading: true,
     allowsCloud: permissionRes.cloudFallbackOptIn,
@@ -418,8 +418,10 @@ async function evaluateCurrentPage(force = false): Promise<void> {
     type: 'CHECK_PURCHASE',
     payload: detected.payload,
     items: detected.items,
+    fingerprint: detected.fingerprint,
     pageUrl,
     manual: force,
+    cartSubtotal: detected.cartSubtotal,
   });
 
   if (check !== activeCheck || window.location.href !== pageUrl ||
@@ -438,6 +440,7 @@ async function evaluateCurrentPage(force = false): Promise<void> {
     removeCard();
     return;
   }
+  if (result.renderedInTopFrame) return;
   const parsed: ParsedPurchaseCheck = result.parsed;
   lastParsedCheck = parsed;
 
@@ -471,6 +474,19 @@ const spWin = window as unknown as {
 };
 
 if (!spWin.__SPENDPAUSE_EVALUATE__) {
+  if (window === window.top) {
+    chrome.runtime.onMessage.addListener((message, sender, respond) => {
+      if (message?.type !== 'SHOW_EMBEDDED_CHECKOUT' ||
+          sender.id !== chrome.runtime.id || message.url !== window.location.href) return;
+      const fingerprint = String(message.fingerprint);
+      embeddedCheckoutUrl = message.url;
+      if (fingerprint !== dismissedForFingerprint) {
+        lastParsedCheck = message.parsed;
+        renderCard({ ...message, anchorElement: null, fingerprint });
+      }
+      respond({ ok: true });
+    });
+  }
   void chrome.storage.local.get('spendpause_appearance')
     .then((stored) => applyAppearance(stored.spendpause_appearance))
     .catch(() => {});

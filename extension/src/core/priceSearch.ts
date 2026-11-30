@@ -15,6 +15,14 @@ export function needsSearchProduct(title: string): boolean {
     /^(?:checkout|order summary|(?:shopping )?cart|your order|your cart)$/i.test(title.trim());
 }
 
+export function checkoutSearchTitle(title: string, pageUrl: string): string {
+  const host = URL.parse(pageUrl)?.hostname.toLowerCase();
+  if ((host === 'xbox.com' || host?.endsWith('.xbox.com')) && !/\bxbox\b/i.test(title)) {
+    return `${title} for Xbox`;
+  }
+  return title;
+}
+
 export function searchSourceUrl(uri: string): URL | null {
   const url = URL.parse(uri);
   return url && (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password ? url : null;

@@ -170,12 +170,27 @@ void main() {
       final bills = facts.read(CoachTool.getUpcomingBills, now);
       expect(bills, {
         'currency': 'GHS',
+        'purchaseMinor': 10000,
+        'billWindowDays': 7,
+        'billWindow': 'Logged unpaid bills due within 7 days, including overdue bills, in the selected currency.',
+        'billsInOtherCurrenciesExcluded': 0,
         'unpaidBillsCount': 1,
         'unpaidBillsTotalMinor': 25000,
         'afterBillsWithoutPurchaseMinor': 25000,
         'afterBillsWithPurchaseMinor': 15000,
         'purchaseAmountIsEstimate': true,
       });
+      final days = requestedCoachBillDays('What about in the next 30 days?');
+      expect(days, 30);
+      final month = facts.read(
+        CoachTool.getUpcomingBills,
+        now,
+        billDays: days!,
+      );
+      expect(month['billWindowDays'], 30);
+      expect(month['unpaidBillsCount'], 2);
+      expect(month['unpaidBillsTotalMinor'], 45000);
+      expect(month['afterBillsWithPurchaseMinor'], -5000);
       expect(
         facts.read(
           CoachTool.getCategoryLimitStatus,

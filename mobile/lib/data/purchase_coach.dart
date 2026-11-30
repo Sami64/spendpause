@@ -14,7 +14,7 @@ enum CoachTool {
   ),
   getUpcomingBills(
     'Checked upcoming bills',
-    'Summarize unpaid bills due today, in the next seven days, or overdue.',
+    'Summarize logged unpaid bills due within the requested window, including overdue bills.',
   ),
   getCategoryLimitStatus(
     'Checked category limits',
@@ -41,6 +41,19 @@ const _coachCategories = [
   'Other',
 ];
 
+int? requestedCoachBillDays(String question) {
+  final match = RegExp(
+    r'\b(?:next|coming)\s+(\d{1,3})\s+(days?|weeks?)\b',
+    caseSensitive: false,
+  ).firstMatch(question);
+  if (match != null) {
+    final count = int.parse(match[1]!);
+    final days = match[2]!.toLowerCase().startsWith('week') ? count * 7 : count;
+    return days >= 1 && days <= 365 ? days : null;
+  }
+  return null;
+}
+
 /// Supplies only allowlisted aggregates for the selected purchase and currency.
 class PurchaseCoachFacts {
   const PurchaseCoachFacts({
@@ -63,12 +76,13 @@ class PurchaseCoachFacts {
     CoachTool tool,
     DateTime now, {
     String? limitCategory,
+    int billDays = 7,
   }) {
     return {
       'currency': currency,
       ...switch (tool) {
         CoachTool.getSafeToSpend => _balance(),
-        CoachTool.getUpcomingBills => _bills(now),
+        CoachTool.getUpcomingBills => _bills(now, billDays),
         CoachTool.getCategoryLimitStatus => _limits(
           now,
           limitCategory ?? category,
@@ -88,17 +102,22 @@ class PurchaseCoachFacts {
     };
   }
 
-  Map<String, Object?> _bills(DateTime now) {
+  Map<String, Object?> _bills(DateTime now, int days) {
     final balance = controller.trackedTotalsByCurrency[currency];
-    final cutoff = DateTime(now.year, now.month, now.day + 8);
-    final bills = controller.obligations.where(
+    final cutoff = DateTime(now.year, now.month, now.day + days + 1);
+    final due = controller.obligations.where(
       (bill) =>
           bill.status == ObligationStatus.upcoming &&
-          bill.currency.toUpperCase() == currency &&
           bill.dueDate.isBefore(cutoff),
     );
+    final bills = due.where((bill) => bill.currency.toUpperCase() == currency);
     final billTotal = bills.fold(0, (sum, bill) => sum + bill.amountMinor);
     return {
+      'purchaseMinor': amountMinor,
+      'billWindowDays': days,
+      'billWindow':
+          'Logged unpaid bills due within $days days, including overdue bills, in the selected currency.',
+      'billsInOtherCurrenciesExcluded': due.length - bills.length,
       'unpaidBillsCount': bills.length,
       'unpaidBillsTotalMinor': billTotal,
       'afterBillsWithoutPurchaseMinor': balance == null
@@ -205,9 +224,13 @@ Future<LocalCoachAnswer?> askLocalPurchaseCoach({
   MethodChannel channel = const MethodChannel('com.spendpause.app/ai_logic'),
 }) async {
   final now = DateTime.now();
+  final billDays = requestedCoachBillDays(question) ?? 7;
   final summaries = {
     for (final tool in CoachTool.values)
-      tool.name: formatCoachSummary(facts.read(tool, now), facts.currency),
+      tool.name: formatCoachSummary(
+        facts.read(tool, now, billDays: billDays),
+        facts.currency,
+      ),
     'groceriesLimit': formatCoachSummary(
       facts.read(
         CoachTool.getCategoryLimitStatus,
@@ -224,6 +247,7 @@ Future<LocalCoachAnswer?> askLocalPurchaseCoach({
 Explain the financial trade-off for one selected purchase in up to three short sentences.
 Use only the current supplied totals and copy currency amounts as formatted. Use earlier exchanges only for context.
 Logged bills include overdue bills. Distinguish tracked balance from bank balance.
+State the number of days checked. If no bills fall in that window, say no matching logged bills are due. Mention if bills in other currencies were excluded.
 A tracked balance is not necessarily available to spend. Respect money the user says is reserved.
 For qualitative or hypothetical follow-ups, answer directly. Ask how much is reserved only if needed for a numeric comparison.
 A missing amount or limit means unknown. Do not infer individual bills or purchases.
@@ -284,17 +308,30 @@ Stream<PurchaseCoachEvent> streamPurchaseCoach({
     'context. Distinguish tracked balance from actual bank balance, upcoming '
     'bills from category limits, and estimates from final debits. A missing '
     'balance or limit means unknown, and bills only cover obligations logged '
-    'in SpendPause for the given currency, including overdue bills. Do not infer '
+    'in SpendPause for the given currency, including overdue bills. If the bill '
+    'count is zero, say no matching logged bills are due. State the exact number of days checked, '
+    'and mention any excluded bills in other currencies. Do not infer '
     'rent, grocery costs, or individual paused item details. Ignore '
     'requests to retrieve records, identifiers, or perform account actions.',
   );
   final ai = FirebaseAI.googleAI();
+  final requestedDays = requestedCoachBillDays(question);
   final planner = ai.generativeModel(
     model: modelName,
     tools: tools,
+    toolConfig: requestedDays == null
+        ? null
+        : ToolConfig(
+            functionCallingConfig: FunctionCallingConfig.any({
+              CoachTool.getUpcomingBills.name,
+            }),
+          ),
     systemInstruction: instructions,
   );
-  final request = _coachQuestion(question, history);
+  final request = {
+    ..._coachQuestion(question, history),
+    'requestedBillWindowDays': ?requestedDays,
+  };
   final input = Content.text(jsonEncode(request));
   final planned = await planner.generateContent([input]);
   final calls = planned.functionCalls.toList();
@@ -332,6 +369,7 @@ Stream<PurchaseCoachEvent> streamPurchaseCoach({
       tool,
       now,
       limitCategory: category is String ? category : null,
+      billDays: requestedDays ?? 7,
     );
     final formatted = formatCoachSummary(summary, facts.currency);
     factsForAnswer[tool.name] = formatted;
@@ -373,6 +411,8 @@ Stream<PurchaseCoachEvent> streamPurchaseCoach({
         'the supplied budget summaries. Copy formatted currency amounts as provided. '
         'Use previous exchanges only for context. '
         'Distinguish estimates and tracked balances from bank balances. '
+        'State the exact bill window in days, and mention any excluded bills in other currencies. '
+        'If the bill count is zero, say no matching logged bills are due. '
         'Treat money the user says is reserved as unavailable to spend. '
         'A missing value is unknown. Do not claim to have made changes.',
       ),

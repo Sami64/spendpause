@@ -7,8 +7,8 @@ import {
 import { estimateCheckoutImpact } from '../core/budgetEstimate';
 import { normalizeCurrencyCode } from '../core/money';
 import { ONBOARDING_COMPLETE_KEY } from '../core/onboarding';
-import { needsSearchProduct } from '../core/priceSearch';
-import { sanitizeCheckoutItems } from '../core/sanitizer';
+import { checkoutSearchTitle, needsSearchProduct } from '../core/priceSearch';
+import { sanitizeCheckoutItems, sanitizeCheckoutPayload } from '../core/sanitizer';
 import type { PausedPurchaseItem } from '../core/types';
 import {
   getCachedBudgetSummary,
@@ -124,11 +124,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               ? message.allowCloudFallback
               : prefs.cloudFallbackOptIn;
 
-          const parsed = await analyzeCheckoutWithFirebaseAI({
-            rawPayload: message.payload ?? {},
+          const payload = sanitizeCheckoutPayload(message.payload ?? {});
+          const checked = await analyzeCheckoutWithFirebaseAI({
+            rawPayload: { ...payload },
             allowCloudFallback,
             forceMode: message.forceMode,
           });
+
+          const isCart = message.cartSubtotal === true &&
+            /\/cart\/?$/i.test(URL.parse(message.pageUrl || '')?.pathname ?? '') &&
+            payload.subtotalMinor !== null && payload.subtotalMinor > 0;
+          const parsed = isCart ? {
+            ...checked,
+            isCheckout: true,
+            cartSubtotal: true,
+            amountMinor: payload.subtotalMinor,
+            currency: payload.currency,
+            needsManualTotal: false,
+          } : checked;
 
           const summary =
             (await refreshBudgetSummaryFromFirestore().catch(() => null)) ??
@@ -150,11 +163,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               : null;
 
           // Keep the side panel in sync when a new check replaces an earlier result.
-          const pageUrl = message.pageUrl || sender.tab?.url || '';
+          const pageUrl = sender.tab?.url || message.pageUrl || '';
+          const embedded = (sender.frameId ?? 0) > 0;
           if (sender.tab?.id !== undefined && parsed.isCheckout === false && message.manual !== true) {
             const { spendpause_live_checkout: previous } =
               await chrome.storage.local.get('spendpause_live_checkout');
-            if (previous?.tabId === sender.tab.id && previous.url === pageUrl) {
+            if (!embedded && previous?.tabId === sender.tab.id && previous.url === pageUrl && !previous.embedded) {
               await chrome.storage.local.remove('spendpause_live_checkout');
             }
           } else if (sender.tab?.id !== undefined) {
@@ -162,6 +176,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               spendpause_live_checkout: {
                 tabId: sender.tab.id,
                 url: pageUrl,
+                embedded,
                 checkedAt: new Date().toISOString(),
                 parsed,
                 impact,
@@ -170,7 +185,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             });
           }
 
-          sendResponse({ ok: true, parsed, impact, summary });
+          const renderedInTopFrame = embedded && parsed.isCheckout !== false && sender.tab?.id !== undefined
+            ? await chrome.tabs.sendMessage(sender.tab.id, {
+                type: 'SHOW_EMBEDDED_CHECKOUT',
+                url: pageUrl,
+                fingerprint: message.fingerprint,
+                parsed,
+                impact,
+                items: sanitizeCheckoutItems(message.items),
+              }, { frameId: 0 }).then((reply) => reply?.ok === true, () => false)
+            : false;
+          sendResponse({ ok: true, parsed, impact, summary, renderedInTopFrame });
           return;
         }
 
@@ -260,7 +285,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
           await chrome.storage.local.remove('spendpause_price_search_draft');
           const searchResult = await findCheaperOptionsWithSearch({
-            productTitle,
+            productTitle: checkoutSearchTitle(productTitle, sender.tab?.url ?? ''),
             currency,
             currentAmountMinor: amountMinor,
           });
