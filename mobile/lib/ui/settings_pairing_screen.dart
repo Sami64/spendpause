@@ -86,7 +86,20 @@ class _SettingsPairingScreenState extends State<SettingsPairingScreen> {
                     appBar: AppBar(),
                     body: SpendForm(
                       title: 'On-device AI',
-                      children: [LocalAiSetup(ai: controller.ai)],
+                      children: [
+                        LocalAiSetup(ai: controller.ai),
+                        ListenableBuilder(
+                          listenable: controller,
+                          builder: (context, _) => SwitchListTile(
+                            title: const Text('Use cloud AI when needed'),
+                            subtitle: const Text(
+                              'Only cleaned checkout text is shared. Receipt photos ask for permission separately.',
+                            ),
+                            value: controller.cloudFallbackOptIn,
+                            onChanged: controller.setCloudFallbackOptIn,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

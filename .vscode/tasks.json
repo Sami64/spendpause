@@ -1,0 +1,88 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Run Mobile",
+      "detail": "Run SpendPause Flutter app on connected device/simulator",
+      "type": "shell",
+      "command": "flutter run",
+      "options": {
+        "cwd": "${workspaceFolder}/mobile"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Test Mobile",
+      "detail": "Run Flutter analyze and unit/widget tests",
+      "type": "shell",
+      "command": "flutter analyze && flutter test",
+      "options": {
+        "cwd": "${workspaceFolder}/mobile"
+      },
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Build Extension",
+      "detail": "Generate icons and bundle Chrome extension to extension/dist",
+      "type": "shell",
+      "command": "npm run build",
+      "options": {
+        "cwd": "${workspaceFolder}/extension"
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Test Extension",
+      "detail": "Typecheck and run Vitest suite for Chrome extension",
+      "type": "shell",
+      "command": "npm run typecheck && npm test",
+      "options": {
+        "cwd": "${workspaceFolder}/extension"
+      },
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Sample Store (4173)",
+      "detail": "Serve fixtures/sample-store on http://127.0.0.1:4173",
+      "type": "shell",
+      "command": "python3 -u -m http.server 4173 --bind 127.0.0.1 --directory \"${workspaceFolder}/fixtures/sample-store\"",
+      "isBackground": true,
+      "presentation": {
+        "reveal": "silent",
+        "panel": "dedicated"
+      },
+      "problemMatcher": [
+        {
+          "pattern": [
+            {
+              "regexp": ".",
+              "file": 1,
+              "location": 2,
+              "message": 3
+            }
+          ],
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": "^.*$",
+            "endsPattern": "Serving HTTP on"
+          }
+        }
+      ]
+    },
+    {
+      "label": "Prepare Chrome Extension & Sample Store",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "Build Extension",
+        "Sample Store (4173)"
+      ],
+      "problemMatcher": []
+    }
+  ]
+}

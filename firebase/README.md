@@ -34,8 +34,15 @@ Firebase App Check is enforced for Firebase AI Logic. **Never commit App Check d
 4. Release builds (`npm run build:release`) exclude all debug tokens and require a production `CustomProvider` attestation broker.
 
 ### Android (Debug Build)
-- `MainActivity.kt` installs `DebugAppCheckProviderFactory.getInstance()` in `BuildConfig.DEBUG` builds and `PlayIntegrityAppCheckProviderFactory.getInstance()` in release builds.
-- Launch the debug build, copy the `DebugAppCheckProvider` UUID from Logcat, and register it under **App Check > Apps > Android app > Manage debug tokens**.
+- To reuse a token across installs, create or register it under **App Check > Apps > Android app > Manage debug tokens**. Add it as `androidDebugToken` in the gitignored `firebase/debug-tokens.local.json`, alongside the existing Chrome `debugToken` key:
+  ```json
+  {
+    "debugToken": "<EXISTING_CHROME_UUID>",
+    "androidDebugToken": "<REGISTERED_ANDROID_UUID>"
+  }
+  ```
+- Rebuild the Android debug app after changing the token. If the Android key is absent or empty, Firebase uses the install's generated debug token. Android profile and release builds use Play Integrity.
+- Keep debug APKs containing a reusable token private.
 
 ### iOS (Debug Build)
 - `AppDelegate.swift` sets `AppCheckDebugProviderFactory()` before `FirebaseApp.configure()` in `#if DEBUG` builds and `AppAttestProviderFactory` in release builds.

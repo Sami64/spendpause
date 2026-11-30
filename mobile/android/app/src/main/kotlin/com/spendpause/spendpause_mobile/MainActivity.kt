@@ -101,6 +101,14 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getAndroidAppCheckDebugToken" -> {
+                        result.success(
+                            BuildConfig.ANDROID_APP_CHECK_DEBUG_TOKEN.takeIf {
+                                BuildConfig.DEBUG && it.isNotEmpty()
+                            }
+                        )
+                    }
+
                     "getDiagnostics" -> {
                         scope.launch {
                             try {

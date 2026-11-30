@@ -1,3 +1,4 @@
+import { checkoutAiMode, checkoutModelLabel } from '../core/checkoutAiPresentation';
 import { detectCheckoutFromDocument, type DetectedCheckout } from '../core/checkoutDetector';
 import { formatMinorUnits, parseCurrencyAmountToMinor } from '../core/money';
 import type { BudgetImpactProjection, CheckoutLineItem, ParsedPurchaseCheck } from '../core/types';
@@ -61,6 +62,8 @@ function escapeHtml(str: string): string {
 function renderCard(params: {
   anchorElement: HTMLElement | null;
   loading?: boolean;
+  checkFailed?: boolean;
+  allowsCloud?: boolean;
   parsed?: ParsedPurchaseCheck;
   impact?: BudgetImpactProjection | null;
   statusBanner?: string | null;
@@ -169,14 +172,17 @@ function renderCard(params: {
     const brand = '<div class="sp-brand"><span class="sp-mark" aria-hidden="true"></span><span>Spend<em>Pause</em></span></div>';
     const cardClass = host.style.position === 'fixed' ? 'sp-card floating' : 'sp-card';
 
-    if (params.loading) {
+    if (params.loading || params.checkFailed) {
       shadow.innerHTML = `
         <style>${styles}</style>
         <div class="${cardClass}" role="region" aria-label="SpendPause budget check">
           <div class="sp-header">${brand}</div>
-          <p class="sp-sub" role="status">Checking this checkout…</p>
+          <p class="sp-sub">${escapeHtml(checkoutAiMode(params.allowsCloud === true))}</p>
+          <p class="sp-sub" role="status">${params.checkFailed ? 'Couldn’t check this checkout.' : 'Checking this checkout…'}</p>
+          ${params.checkFailed ? '<button type="button" class="sp-btn sp-btn-secondary" id="sp-retry">Try again</button>' : ''}
         </div>
       `;
+      shadow.getElementById('sp-retry')?.addEventListener('click', () => void evaluateCurrentPage(true));
       return;
     }
 
@@ -195,6 +201,7 @@ function renderCard(params: {
         ? 'Pair your phone in SpendPause to see what’s left after checkout.'
         : impact?.staleReason;
     const paused = Boolean(params.paused);
+    const model = checkoutModelLabel(parsed);
 
     shadow.innerHTML = `
       <style>${styles}</style>
@@ -228,7 +235,11 @@ function renderCard(params: {
           <button type="button" class="sp-btn sp-btn-secondary" id="sp-continue">Continue</button>
           <button type="button" class="sp-btn sp-btn-ghost" id="sp-cheaper">Find lower prices</button>
         </div>`}
-        <p class="sp-meta" data-testid="inference-source">${escapeHtml(parsed.sourceLabel)}</p>
+        <p class="sp-meta" data-testid="inference-source">
+          <strong>${escapeHtml(parsed.sourceLabel)}</strong>
+          ${model ? `<br>${escapeHtml(model)}` : ''}
+          ${model && parsed.fallbackReason ? `<br>${escapeHtml(parsed.fallbackReason)}` : ''}
+        </p>
       </div>
     `;
 
@@ -272,6 +283,8 @@ function renderCard(params: {
           needsManualTotal: false,
           inferenceSource: 'MANUAL',
           sourceLabel: 'Entered manually',
+          modelName: null,
+          fallbackReason: undefined,
         };
         lastParsedCheck = updatedParsed;
         renderCard({
@@ -386,6 +399,7 @@ async function evaluateCurrentPage(force = false): Promise<void> {
   renderCard({
     anchorElement: detected.anchorElement,
     loading: true,
+    allowsCloud: permissionRes.cloudFallbackOptIn,
     fingerprint: detected.fingerprint,
   });
 
@@ -396,7 +410,14 @@ async function evaluateCurrentPage(force = false): Promise<void> {
     pageUrl: window.location.href,
   });
 
+  if (lastCheckedFingerprint !== detected.fingerprint) return;
   if (!result?.ok) {
+    renderCard({
+      anchorElement: detected.anchorElement,
+      checkFailed: true,
+      allowsCloud: permissionRes.cloudFallbackOptIn,
+      fingerprint: detected.fingerprint,
+    });
     return;
   }
 

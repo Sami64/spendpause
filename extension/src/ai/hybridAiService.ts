@@ -250,7 +250,7 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
         suggestedCategory: 'Shopping',
         confidence: 0,
         inferenceSource: 'MANUAL',
-        sourceLabel: 'Entered manually',
+        sourceLabel: sanitized.totalMinor === null ? 'Manual total needed' : 'Total detected from checkout',
         modelName: null,
         needsManualTotal: sanitized.totalMinor === null,
         errorMessage: `On-device model unavailable (${readiness.availability}) and cloud fallback is disabled.`,
@@ -313,6 +313,7 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
     const response = result.response as unknown as {
       text: () => string;
       inferenceSource?: string;
+      modelVersion?: string;
     };
 
     const rawSource = String(response.inferenceSource ?? '').toLowerCase();
@@ -326,8 +327,8 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
       modelName = 'gemini-nano';
     } else if (rawSource === FirebaseInferenceSource.IN_CLOUD || rawSource === 'in_cloud') {
       inferenceSource = 'IN_CLOUD';
-      sourceLabel = 'Cloud fallback';
-      modelName = CLOUD_FALLBACK_MODEL;
+      sourceLabel = resolvedMode === InferenceMode.ONLY_IN_CLOUD ? 'Cloud AI' : 'Cloud fallback';
+      modelName = response.modelVersion || CLOUD_FALLBACK_MODEL;
     } else {
       // Never assume source without SDK reporting it
       throw new Error(
@@ -400,6 +401,9 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
       inferenceSource,
       sourceLabel,
       modelName,
+      fallbackReason: inferenceSource === 'IN_CLOUD' && resolvedMode === InferenceMode.PREFER_ON_DEVICE
+        ? 'The on-device check could not be completed.'
+        : undefined,
       needsManualTotal: amountMinor === null,
     };
   } catch (err) {
@@ -412,7 +416,7 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
       suggestedCategory: 'Shopping',
       confidence: 0,
       inferenceSource: 'MANUAL',
-      sourceLabel: 'Entered manually',
+      sourceLabel: sanitized.totalMinor === null ? 'Manual total needed' : 'Total detected from checkout',
       modelName: null,
       needsManualTotal: true,
       errorMessage: message,

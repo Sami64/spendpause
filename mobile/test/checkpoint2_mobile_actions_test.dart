@@ -37,6 +37,8 @@ class FakeVerifiedNativeAiGateway implements SpendPauseAiGateway {
     String? rawText,
     String? imagePath,
     String fallbackCurrency = 'GHS',
+    bool allowPhotoCloudFallback = false,
+    bool retryPhotoInCloud = false,
   }) async {
     return ReceiptDraft(
       id: 'draft_${DateTime.now().microsecondsSinceEpoch}',

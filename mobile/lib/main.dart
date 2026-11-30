@@ -1,6 +1,7 @@
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'data/firebase_sync_service.dart';
@@ -20,6 +21,7 @@ void main() {
 }
 
 Future<SpendPauseController> _loadSpendPause() async {
+  var appCheckConfigured = false;
   // Initialize Firebase + App Check gracefully (local ledger continues to work offline).
   try {
     await Firebase.initializeApp(
@@ -30,25 +32,30 @@ Future<SpendPauseController> _loadSpendPause() async {
     const appCheckDebugToken = String.fromEnvironment(
       'SPENDPAUSE_APP_CHECK_DEBUG_TOKEN',
     );
+    final androidDebugToken =
+        kDebugMode && defaultTargetPlatform == TargetPlatform.android
+        ? await const MethodChannel('com.spendpause.app/ai_logic')
+              .invokeMethod<String>('getAndroidAppCheckDebugToken')
+        : null;
     await FirebaseAppCheck.instance.activate(
-      providerAndroid: useAppCheckDebug
-          ? const AndroidDebugProvider()
+      providerAndroid: kDebugMode
+          ? AndroidDebugProvider(debugToken: androidDebugToken)
           : const AndroidPlayIntegrityProvider(),
       providerApple: useAppCheckDebug
           ? const AppleDebugProvider(
-              debugToken:
-                  appCheckDebugToken == '' ? null : appCheckDebugToken,
+              debugToken: appCheckDebugToken == '' ? null : appCheckDebugToken,
             )
           : const AppleAppAttestProvider(),
     );
+    appCheckConfigured = true;
   } catch (e) {
-    debugPrint('Firebase/AppCheck initialization deferred: $e');
+    debugPrint('Firebase/AppCheck initialization deferred (${e.runtimeType}).');
   }
 
   final db = await SpendPauseLocalDatabase.open();
   final controller = SpendPauseController(
     db: db,
-    ai: NativeSpendPauseAiGateway(),
+    ai: NativeSpendPauseAiGateway(appCheckConfigured: appCheckConfigured),
     sync: FirebaseSpendPauseSyncGateway(),
   );
   try {

@@ -5,7 +5,7 @@
 ## What SpendPause Does
 
 - **Private Local Ledger (`mobile/`)**: Tracks confirmed balances (Bank, MoMo, Cash — or spending-only mode), receipts, upcoming bills, weekly/monthly category limits, transfers with separate fees, and period reviews in an on-device SQLite database.
-- **Local-Only Receipt & Alert Drafts**: Scans receipt photos or parses pasted/shared SMS, MoMo, and email alerts locally, showing **Processed on this device** (verified on-device SDK metadata) or **Entered manually**. Balances update only after confirmation, and duplicate alerts attach without double-debiting.
+- **Receipt & Alert Drafts**: Android tries Gemini Nano on the receipt photo through Firebase AI Logic. Cloud Gemini handles the photo when local inference can’t read it and the user gives permission for that scan. On iOS, photos require cloud permission and pasted text uses Apple Foundation Models when available. Import photos from inside SpendPause if the share extension cannot transfer the image through an App Group. The draft shows the inference source and model. Balances update after confirmation.
 - **Hybrid Pre-Purchase Check (Mobile + Chrome Extension)**:
   - Mobile **Check a purchase** and the Desktop Chrome **automatic checkout card** (`extension/`) prefer on-device inference (**Gemini Nano** on Chrome/Android, **Apple Foundation Models** on iOS) and automatically fall back to **Firebase AI Logic cloud Gemini (`gemini-3.5-flash-lite`)** with **App Check** when opted in and when the payload passes the strict product/price allowlist.
   - Every card displays the **actual SDK-reported inference source**: `On-device AI`, `Cloud fallback`, or `Entered manually`.
@@ -17,7 +17,7 @@
 
 | Path | Description |
 |---|---|
-| `mobile/` | Flutter app (`lib/` domain, SQLite ledger, UI) + Kotlin Android hybrid adapter (`android/`) + Swift iOS hybrid & Apple Vision OCR adapter (`ios/`). |
+| `mobile/` | Flutter app (`lib/` domain, SQLite ledger, UI) + Kotlin Android hybrid adapter (`android/`) + Swift iOS hybrid adapter (`ios/`). |
 | `extension/` | TypeScript Chrome Manifest V3 extension (content script checkout card, side panel, service worker, Firebase AI Logic + App Check + Firestore sync). |
 | `contracts/` | Shared JSON Schema (`spendpause.schema.json`) and canonical integer minor-unit / period-rollover / allowlist rules (`rules.md`). |
 | `firebase/` | Firebase CLI config (`firebase.json`, `.firebaserc`), owner-scoped `firestore.rules`, `firestore.indexes.json`, and App Check setup instructions. |
@@ -66,7 +66,7 @@ flutter analyze
 flutter test
 ```
 - **Android**: `mobile/android/app/google-services.json` is configured for `com.spendpause.app` on project `fb-ailogic26vrt-3233`. Register the debug App Check token printed by `DebugAppCheckProvider` in Logcat when running on a physical Android device or emulator. For Gemini Nano 4 preview on supported Pixel devices, ensure AICore Developer Preview enrollment is active.
-- **iOS**: `mobile/ios/Runner/GoogleService-Info.plist` is configured for `com.spendpause.app`. Add `-FIRDebugEnabled` to the Xcode scheme, register the printed App Check debug token, and run on an Apple Intelligence–enabled iPhone (iOS 26+/27) to verify Apple Foundation Models + Apple Vision on-device OCR.
+- **iOS**: `mobile/ios/Runner/GoogleService-Info.plist` is configured for `com.spendpause.app`. Add `-FIRDebugEnabled` to the Xcode scheme, register the printed App Check debug token, and run on an Apple Intelligence–enabled iPhone (iOS 26+/27) to verify Apple Foundation Models for receipt text.
 
 ## License
 

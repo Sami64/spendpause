@@ -4,7 +4,7 @@ enum AccountType { bank, momo, cash }
 
 enum TransactionType { expense, income, refund, transfer, billPayment, adjustment }
 
-enum InferenceSource { onDevice, inCloud, manual, onlineSearch }
+enum InferenceSource { onDevice, inCloud, manual, onlineSearch, photoOcr }
 
 enum BudgetPeriod { weekly, monthly }
 
@@ -20,11 +20,13 @@ extension InferenceSourceWire on InferenceSource {
         InferenceSource.inCloud => 'IN_CLOUD',
         InferenceSource.manual => 'MANUAL',
         InferenceSource.onlineSearch => 'ONLINE_SEARCH',
+        InferenceSource.photoOcr => 'PHOTO_OCR',
       };
 
   String get receiptBadgeLabel => switch (this) {
         InferenceSource.onDevice => 'Processed on this device',
         InferenceSource.manual => 'Entered manually',
+        InferenceSource.photoOcr => 'Read from photo',
         InferenceSource.inCloud => 'Cloud fallback',
         InferenceSource.onlineSearch => 'Online search',
       };
@@ -33,6 +35,7 @@ extension InferenceSourceWire on InferenceSource {
         InferenceSource.onDevice => 'On-device AI',
         InferenceSource.inCloud => 'Cloud fallback',
         InferenceSource.manual => 'Entered manually',
+        InferenceSource.photoOcr => 'Read from photo',
         InferenceSource.onlineSearch => 'Online search',
       };
 
@@ -40,6 +43,7 @@ extension InferenceSourceWire on InferenceSource {
         'ON_DEVICE' => InferenceSource.onDevice,
         'IN_CLOUD' => InferenceSource.inCloud,
         'ONLINE_SEARCH' => InferenceSource.onlineSearch,
+        'PHOTO_OCR' => InferenceSource.photoOcr,
         _ => InferenceSource.manual,
       };
 }
@@ -210,6 +214,21 @@ class ReceiptDraft {
   final double confidence;
   final DraftStatus status;
   final String? errorMessage;
+
+  String get inferenceLabel {
+    final source = inferenceSource == InferenceSource.onDevice
+        ? 'On-device AI'
+        : inferenceSource.receiptBadgeLabel;
+    if (modelName == null || modelName!.isEmpty) return source;
+    final model = switch (modelName) {
+      'apple-foundation-models-system-language-model' => 'Apple Foundation Models',
+      'gemini-nano-4-preview' => 'Gemini Nano 4 Preview',
+      'gemini-nano-4-fast-preview' => 'Gemini Nano 4 Fast Preview',
+      'gemini-nano-stable' => 'Gemini Nano',
+      _ => modelName,
+    };
+    return '$source · $model';
+  }
 
   ReceiptDraft copyWith({
     String? merchant,
@@ -418,6 +437,7 @@ class PurchaseCheckResult {
     required this.suggestedCategory,
     required this.inferenceSource,
     this.modelName,
+    this.fallbackReason,
     this.confidence = 0.85,
     this.needsManualTotal = false,
     this.errorMessage,
@@ -431,6 +451,7 @@ class PurchaseCheckResult {
   final String suggestedCategory;
   final InferenceSource inferenceSource;
   final String? modelName;
+  final String? fallbackReason;
   final double confidence;
   final bool needsManualTotal;
   final String? errorMessage;

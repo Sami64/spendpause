@@ -18,15 +18,13 @@ void main() {
   sqfliteFfiInit();
 
   test(
-    'Shared OCR text & non-receipt share validation via share channel',
+    'Shared text and non-receipt validation via share channel',
     () async {
       const channel = MethodChannel('com.spendpause.app/ai_logic_share_test');
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {
             if (call.method == 'interpretPrivateReceiptLocalOnly') {
-              final rawText = call.arguments['rawText'] as String?;
               return <String, dynamic>{
-                'extractedText': rawText ?? '',
                 'inferenceSource': 'MANUAL',
               };
             }
@@ -48,7 +46,7 @@ void main() {
       expect(shared, isNotNull);
       expect(shared!.text, contains('Makola Fresh Mart'));
 
-      // Valid multi-line OCR shared from iOS ShareExtension summarizes cleanly
+      // Valid multi-line shared text retains the detected amount
       final validDraft = await gateway.interpretPrivateReceipt(
         sourceChannel: 'share',
         rawText: '9:41\n5G\nReceipt\nMakola Fresh Mart\n2026-11-21\nTotal: GHS 80.00\nRef: TXN-882104',
@@ -91,7 +89,6 @@ void main() {
           }
           if (call.method == 'interpretPrivateReceiptLocalOnly') {
             return <String, dynamic>{
-              'extractedText': call.arguments['rawText'],
               'inferenceSource': 'MANUAL',
             };
           }
@@ -145,9 +142,9 @@ void main() {
     await tester.pumpWidget(SpendPauseApp(controller: controller));
     await waitForAmount('80.00');
 
-    // Auto-opened LogTransactionScreen with shared Makola Fresh Mart 80.00 draft
+    // The shared amount is prefilled even when no model returns a name.
     expect(find.text('New transaction'), findsOneWidget);
-    expect(find.text('Makola Fresh Mart'), findsWidgets);
+    expect(find.text('Makola Fresh Mart'), findsNothing);
     expect(find.text('80.00'), findsOneWidget);
 
     // Return to Home, simulate second share arriving when app resumes
@@ -159,7 +156,7 @@ void main() {
     await waitForAmount('45.00');
 
     expect(find.text('New transaction'), findsOneWidget);
-    expect(find.text('Osu Market'), findsWidgets);
+    expect(find.text('Osu Market'), findsNothing);
     expect(find.text('45.00'), findsOneWidget);
 
     await tester.runAsync(() => db.close());

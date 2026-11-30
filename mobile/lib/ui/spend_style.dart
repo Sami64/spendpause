@@ -417,6 +417,7 @@ class SpendActionRow extends StatelessWidget {
 Future<T?> showSpendOptions<T>(
   BuildContext context, {
   required String title,
+  String? detail,
   required List<({T value, String label, IconData icon})> options,
 }) => showModalBottomSheet<T>(
   context: context,
@@ -435,6 +436,7 @@ Future<T?> showSpendOptions<T>(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(title, style: Theme.of(context).textTheme.titleLarge),
+          if (detail != null) SpendNote(detail),
           const SizedBox(height: 8),
           for (final option in options)
             ListTile(

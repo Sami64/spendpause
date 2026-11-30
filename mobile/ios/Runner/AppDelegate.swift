@@ -127,7 +127,7 @@ final class SpendPauseAiAdapter {
       let session = ai.generativeModelSession(model: systemModel)
       let response = try await session.respond(to: prompt)
       let modelVersion = response.rawResponse.modelVersion ?? ""
-      return (response.content, modelVersion)
+      return (response.content, modelVersion.isEmpty ? Self.appleOnDeviceModelId : modelVersion)
     }
     #elseif canImport(FoundationModels)
     if #available(iOS 26.0, *) {
@@ -146,29 +146,22 @@ final class SpendPauseAiAdapter {
     imagePath: String?,
     fallbackCurrency: String
   ) async -> [String: Any] {
-    var combinedText = (rawText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    if let path = imagePath, !path.isEmpty {
-      if let ocrText = await recognizeTextOnDevice(imagePath: path)?
-        .trimmingCharacters(in: .whitespacesAndNewlines), !ocrText.isEmpty {
-        combinedText = combinedText.isEmpty ? ocrText : "\(combinedText)\n\(ocrText)"
-      }
-    }
-
-    if combinedText.isEmpty {
-      return [
-        "extractedText": "",
-        "inferenceSource": "MANUAL",
-        "statusNote": "No readable text found in image. Enter details manually.",
-      ]
+    let receiptText = (rawText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    // The system language model processes text. Photo fallback requires consent
+    // and is handled by the Flutter Firebase AI Logic gateway.
+    if imagePath?.isEmpty == false || receiptText.isEmpty {
+      return ["inferenceSource": "MANUAL"]
     }
 
     let prompt = """
     Extract private receipt or payment alert fields on-device.
+    For merchant, prefer the purchased item or subscription name for a single-item receipt; otherwise use the seller. Never use a customer name, billing address, or street address. Return null if uncertain. Categorize the purchase itself and ignore billing section keywords.
     Return ONLY valid JSON with keys: isReceipt (boolean: false if the text is unrelated to a receipt, invoice, bill, or payment alert), merchant, itemSummary, essentialSummary (one concise sentence summarizing ONLY the essential transaction details like "Debit Alert: GHS 80.00 spent at Makola Fresh Mart on 2026-11-21 via Bank Card. Ref: TXN-882104.", omitting phone status bar, balances, and UI clutter), amountMinor (integer minor units, e.g. GH₵80.00 -> 8000, $12.50 -> 1250), currency (3-letter ISO, default \(fallbackCurrency)), suggestedCategory (Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Income|Refund|Other), confidence (0..1).
     Receipt text:
-    \(combinedText.prefix(1200))
+    \(receiptText.prefix(1200))
     """
 
+    #if canImport(FirebaseAILogic)
     if let llmResult = try? await runOnDevicePrompt(prompt),
        let parsed = extractJson(from: llmResult.content) {
       let isVerifiedLocal = llmResult.modelVersion == Self.appleOnDeviceModelId
@@ -181,18 +174,14 @@ final class SpendPauseAiAdapter {
         "currency": (parsed["currency"] as? String) ?? fallbackCurrency,
         "suggestedCategory": (parsed["suggestedCategory"] as? String) ?? "Other",
         "confidence": (parsed["confidence"] as? Double) ?? 0.85,
-        "extractedText": combinedText,
         "inferenceSource": isVerifiedLocal ? "ON_DEVICE" : "MANUAL",
         "modelName": isVerifiedLocal ? llmResult.modelVersion : NSNull(),
       ]
     }
 
-    // Preserve Apple Vision OCR text so Flutter's deterministic parser can pre-fill fields locally.
-    return [
-      "extractedText": combinedText,
-      "inferenceSource": "MANUAL",
-      "statusNote": "Text read on-device with Apple Vision. Review the extracted fields before confirming.",
-    ]
+    #endif
+
+    return ["inferenceSource": "MANUAL"]
   }
 
   func checkPurchaseHybrid(
@@ -229,7 +218,9 @@ final class SpendPauseAiAdapter {
       let cloudModel = ai.geminiModel(name: Self.cloudFallbackModel)
 
       let session: GenerativeModelSession
-      if allowCloudFallback && !hasImage {
+      let usesHybrid = allowCloudFallback && !hasImage
+      let localAvailable = systemModel.isAvailable
+      if usesHybrid {
         session = ai.generativeModelSession(
           model: .hybridModel(primary: systemModel, secondary: cloudModel)
         )
@@ -240,9 +231,9 @@ final class SpendPauseAiAdapter {
       let response = try await session.respond(to: prompt)
       let modelVersion = response.rawResponse.modelVersion ?? ""
       let sourceWire: String
-      if modelVersion == Self.appleOnDeviceModelId {
+      if !usesHybrid || modelVersion == Self.appleOnDeviceModelId {
         sourceWire = "ON_DEVICE"
-      } else if !modelVersion.isEmpty {
+      } else if modelVersion.hasPrefix("gemini-") {
         sourceWire = "IN_CLOUD"
       } else {
         sourceWire = "MANUAL"
@@ -258,7 +249,10 @@ final class SpendPauseAiAdapter {
         "confidence": (parsed?["confidence"] as? Double) ?? 0.85,
         "extractedText": summary,
         "inferenceSource": sourceWire,
-        "modelName": modelVersion.isEmpty ? NSNull() : modelVersion,
+        "modelName": sourceWire == "ON_DEVICE" ? Self.appleOnDeviceModelId :
+          (sourceWire == "IN_CLOUD" ? modelVersion : NSNull()),
+        "fallbackReason": sourceWire == "IN_CLOUD" && !localAvailable ?
+          "Apple Foundation Models was unavailable." : NSNull(),
       ]
     }
     #endif
@@ -396,20 +390,15 @@ final class SpendPauseAiAdapter {
     let items = components.queryItems ?? []
     let imagePath = items.first(where: { $0.name == "imagePath" })?.value
     let text = items.first(where: { $0.name == "text" })?.value
-    let emptyImage = items.first(where: { $0.name == "emptyImage" })?.value == "1"
-
-    if let imagePath, !imagePath.isEmpty {
-      pendingSharedImagePath = imagePath
-    } else if emptyImage {
-      let tmpPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("empty_shared_receipt.png")
-      UIGraphicsBeginImageContextWithOptions(CGSize(width: 16, height: 16), true, 1.0)
-      UIColor.white.setFill()
-      UIRectFill(CGRect(x: 0, y: 0, width: 16, height: 16))
-      let blank = UIGraphicsGetImageFromCurrentImageContext()
-      UIGraphicsEndImageContext()
-      if let png = blank?.pngData() {
-        try? png.write(to: URL(fileURLWithPath: tmpPath))
-        pendingSharedImagePath = tmpPath
+    if let imagePath, let group = FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: "group.com.spendpause.app"
+    ) {
+      let file = URL(fileURLWithPath: imagePath).resolvingSymlinksInPath()
+      let root = group.resolvingSymlinksInPath()
+      if file.deletingLastPathComponent().path == root.path,
+         file.lastPathComponent.hasPrefix("shared_receipt_"),
+         file.pathExtension == "jpg" {
+        pendingSharedImagePath = file.path
       }
     }
 

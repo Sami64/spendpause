@@ -142,7 +142,8 @@ void main() {
 
       expect(controller.primaryTrackedBalanceMinor, 70000);
       expect(find.byKey(const Key('pending_drafts_section')), findsOneWidget);
-      expect(find.text('Makola Fresh Mart'), findsWidgets);
+      expect(controller.pendingDrafts.single.merchant, isEmpty);
+      expect(controller.pendingDrafts.single.amountMinor, 8000);
 
       await tester.runAsync(db.close);
     },

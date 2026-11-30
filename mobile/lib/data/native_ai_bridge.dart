@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:firebase_ai/firebase_ai.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
 
 import '../domain/models.dart';
+import '../domain/receipt_text_validation.dart';
 import '../domain/sanitizer.dart';
+import 'receipt_cloud_inference.dart';
 
 enum LocalModelStatus { ready, downloadable, downloading, unavailable, systemManaged, unknown }
 
@@ -33,13 +36,14 @@ abstract class SpendPauseAiGateway {
   Future<NativeAiDiagnostics> getDiagnostics();
   Future<void> downloadLocalModel();
 
-  /// Local-only interpretation for private receipts, SMS, MoMo, or email text.
-  /// NEVER sends private receipt text or images to the cloud.
+  /// Receipt photos may use cloud Gemini only when explicitly permitted.
   Future<ReceiptDraft> interpretPrivateReceipt({
     required String sourceChannel,
     String? rawText,
     String? imagePath,
     String fallbackCurrency = 'GHS',
+    bool allowPhotoCloudFallback = false,
+    bool retryPhotoInCloud = false,
   });
 
   /// Hybrid purchase check: prefers on-device inference; allows cloud fallback
@@ -70,10 +74,15 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
   NativeSpendPauseAiGateway({
     MethodChannel? channel,
     this.enableFlutterCloudGrounding = true,
+    this.appCheckConfigured,
+    this.receiptCloudInference = interpretReceiptPhotoInCloud,
   }) : _channel = channel ?? const MethodChannel('com.spendpause.app/ai_logic');
 
   final MethodChannel _channel;
   final bool enableFlutterCloudGrounding;
+  final bool? appCheckConfigured;
+  final Future<Map<String, dynamic>?> Function(String, String, String)
+      receiptCloudInference;
 
   static const String cloudModelName = 'gemini-3.5-flash-lite';
 
@@ -94,7 +103,8 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
           localModelAvailable: (res['localModelAvailable'] as bool?) ?? false,
           localModelDescription:
               (res['localModelDescription'] as String?) ?? 'Unavailable',
-          appCheckReady: (res['appCheckReady'] as bool?) ?? false,
+          appCheckReady:
+              appCheckConfigured ?? (res['appCheckReady'] as bool?) ?? false,
           modelStatus: switch (res['localModelStatus']) {
             'ready' => LocalModelStatus.ready,
             'downloadable' => LocalModelStatus.downloadable,
@@ -131,175 +141,116 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
     String? rawText,
     String? imagePath,
     String fallbackCurrency = 'GHS',
+    bool allowPhotoCloudFallback = false,
+    bool retryPhotoInCloud = false,
   }) async {
-    final hashInput = '${rawText ?? ''}|${imagePath ?? ''}|$sourceChannel';
-    final sourceHash = computeSourceHash(
-      hashInput.isEmpty ? DateTime.now().toIso8601String() : hashInput,
-    );
-
-    try {
-      final nativeRes = await _channel.invokeMapMethod<String, dynamic>(
-        'interpretPrivateReceiptLocalOnly',
-        {
-          'rawText': rawText,
-          'imagePath': imagePath,
-          'fallbackCurrency': fallbackCurrency,
-        },
-      );
-
-      if (nativeRes != null) {
-        final rawSource = (nativeRes['inferenceSource'] as String?)?.toUpperCase();
-        // Private receipts MUST ONLY be labelled Processed on this device if SDK verified ON_DEVICE
-        final verifiedLocal = rawSource == 'ON_DEVICE';
-        final extractedText = (nativeRes['extractedText'] as String?)?.trim();
-        final textToParse = (extractedText != null && extractedText.isNotEmpty)
-            ? extractedText
-            : rawText;
-        final deterministicParsed = textToParse != null
-            ? extractAmountFromReceiptText(
-                textToParse,
-                fallbackCurrency: fallbackCurrency,
-              )
-            : null;
-
-        final nativeAmount = (nativeRes['amountMinor'] as num?)?.toInt();
-        final amount = (nativeAmount != null && nativeAmount > 0)
-            ? nativeAmount
-            : (deterministicParsed?.amountMinor ?? 0);
-
-        final nativeMerchant = (nativeRes['merchant'] as String?)?.trim();
-        final hasNativeMerchant = nativeMerchant != null &&
-            nativeMerchant.isNotEmpty &&
-            nativeMerchant != 'Receipt' &&
-            nativeMerchant != 'Receipt entry' &&
-            nativeMerchant != 'Manual entry';
-        final merchant = hasNativeMerchant
-            ? nativeMerchant
-            : _extractMerchantHint(textToParse);
-
-        final nativeCategory = (nativeRes['suggestedCategory'] as String?)?.trim();
-        final category = (nativeCategory != null &&
-                nativeCategory.isNotEmpty &&
-                nativeCategory != 'Other')
-            ? nativeCategory
-            : _guessCategory(textToParse ?? '');
-
-        final nativeCurrency = (nativeRes['currency'] as String?)?.trim().toUpperCase();
-        final currency = (nativeCurrency != null && nativeCurrency.length == 3)
-            ? nativeCurrency
-            : (deterministicParsed?.currency ?? fallbackCurrency);
-
-        final hasImage = imagePath != null && imagePath.isNotEmpty;
-        final isReceiptFlag = nativeRes['isReceipt'] as bool?;
-        final hasReadableText = textToParse != null && textToParse.trim().isNotEmpty;
-
-        String? errorMessage;
-        var finalMerchant = merchant;
-        String? displaySnippet;
-
-        if (hasImage && !hasReadableText) {
-          errorMessage =
-              'No readable text found in this image. Please upload a clear receipt or alert screenshot, or enter the details manually.';
-          finalMerchant = '';
-          displaySnippet = null;
-        } else if ((hasImage || sourceChannel == 'share') &&
-            amount <= 0 &&
-            (isReceiptFlag == false ||
-                !looksLikeReceiptOrTransaction(textToParse ?? ''))) {
-          errorMessage = hasImage
-              ? 'This screenshot does not look like a receipt or payment alert. Please upload a receipt/alert screenshot or enter the transaction manually.'
-              : 'This shared content does not look like a receipt or payment alert. Share a clear receipt/alert screenshot or enter the transaction manually.';
-          finalMerchant = '';
-          displaySnippet = null;
-        } else {
-          if (hasImage && amount <= 0) {
-            errorMessage =
-                'Could not detect a transaction amount from this screenshot. Review the extracted text and enter the amount manually.';
-          } else if (!hasImage && !hasReadableText) {
-            errorMessage = 'Paste receipt/alert text or import a screenshot first.';
-          }
-          final nativeSummary = (nativeRes['essentialSummary'] as String?)?.trim();
-          final shouldSummarize =
-              hasImage || (sourceChannel == 'share' && (textToParse?.contains('\n') ?? false));
-          displaySnippet = (nativeSummary != null && nativeSummary.isNotEmpty)
-              ? nativeSummary
-              : (shouldSummarize
-                  ? summarizeEssentialReceiptText(
-                      rawOcrText: textToParse,
-                      merchant: finalMerchant,
-                      amountMinor: amount,
-                      currency: currency,
-                    )
-                  : textToParse);
-        }
-
-        final statusNote = (nativeRes['statusNote'] as String?)?.trim();
-        return ReceiptDraft(
-          id: 'draft_${DateTime.now().microsecondsSinceEpoch}',
-          merchant: finalMerchant,
-          itemSummary: statusNote ?? (nativeRes['itemSummary'] as String?) ?? '',
-          amountMinor: amount,
-          currency: currency,
-          suggestedCategory: category,
-          occurredAt: DateTime.now(),
-          inferenceSource:
-              verifiedLocal ? InferenceSource.onDevice : InferenceSource.manual,
-          modelName: verifiedLocal ? (nativeRes['modelName'] as String?) : null,
-          sourceHash: sourceHash,
-          sourceChannel: sourceChannel,
-          rawSnippet: displaySnippet,
-          confidence: (nativeRes['confidence'] as num?)?.toDouble() ??
-              (deterministicParsed != null ? 0.65 : 0.0),
-          errorMessage: errorMessage,
-        );
-      }
-    } catch (_) {
-      // Fall through to honest manual draft extraction without claiming on-device AI
-    }
-
     final hasImage = imagePath != null && imagePath.isNotEmpty;
-    if (hasImage && (rawText == null || rawText.trim().isEmpty)) {
-      return ReceiptDraft(
-        id: 'draft_${DateTime.now().microsecondsSinceEpoch}',
-        merchant: '',
-        itemSummary: '',
-        amountMinor: 0,
-        currency: fallbackCurrency,
-        suggestedCategory: 'Other',
-        occurredAt: DateTime.now(),
-        inferenceSource: InferenceSource.manual,
-        modelName: null,
-        sourceHash: sourceHash,
-        sourceChannel: sourceChannel,
-        rawSnippet: null,
-        confidence: 0.0,
-        errorMessage:
-            'Could not read this image on-device. Please try another receipt screenshot or enter the transaction manually.',
-      );
+    final text = rawText?.trim() ?? '';
+    final sourceHash = computeSourceHash('$text|${imagePath ?? ''}|$sourceChannel');
+    final skipOnDevice = hasImage && allowPhotoCloudFallback && retryPhotoInCloud;
+    Map<String, dynamic>? fields;
+    String? localPhotoFailure;
+    if (!skipOnDevice) {
+      try {
+        final response = await _channel.invokeMapMethod<String, dynamic>(
+          'interpretPrivateReceiptLocalOnly',
+          {
+            'rawText': hasImage ? null : rawText,
+            'imagePath': imagePath,
+            'fallbackCurrency': fallbackCurrency,
+          },
+        );
+        localPhotoFailure = response?['localPhotoFailure'] as String?;
+        if (response?['inferenceSource'] == 'ON_DEVICE') fields = response;
+      } on MissingPluginException {
+        localPhotoFailure = 'unavailable';
+      } on PlatformException catch (error) {
+        debugPrint('Local receipt inference failed (${error.code}).');
+      }
     }
 
-    // Deterministic pre-fill for manual review (labelled "Entered manually", NEVER "Processed on this device")
-    final parsed = rawText != null
-        ? extractAmountFromReceiptText(rawText, fallbackCurrency: fallbackCurrency)
+    var source = fields == null ? InferenceSource.manual : InferenceSource.onDevice;
+    var modelName = fields?['modelName'] as String?;
+    var cloudFailed = false;
+    if (hasImage && allowPhotoCloudFallback &&
+        fields?['isReceipt'] != false &&
+        ((fields?['amountMinor'] as num?)?.toInt() ?? 0) <= 0) {
+      try {
+        final cloud = await receiptCloudInference(
+          imagePath, fallbackCurrency, cloudModelName,
+        );
+        if (cloud != null) {
+          fields = cloud;
+          source = InferenceSource.inCloud;
+          modelName = cloudModelName;
+        } else {
+          cloudFailed = true;
+        }
+      } on Exception catch (error) {
+        debugPrint('Cloud receipt inference failed (${error.runtimeType}).');
+        cloudFailed = true;
+      }
+    }
+
+    final rejected = fields?['isReceipt'] == false;
+    // Keep the existing amount-only fallback for text that the user supplies.
+    final textAmount = !hasImage && !rejected &&
+            (sourceChannel != 'share' || looksLikeReceiptOrTransaction(text))
+        ? extractAmountFromReceiptText(text, fallbackCurrency: fallbackCurrency)
         : null;
-    final guessMerchant = _extractMerchantHint(rawText);
+    final modelAmount = (fields?['amountMinor'] as num?)?.toInt() ?? 0;
+    final amount = rejected ? 0 : (modelAmount > 0 ? modelAmount : textAmount?.amountMinor ?? 0);
+    final modelCurrency = (fields?['currency'] as String?)?.trim().toUpperCase();
+    final currency = modelAmount > 0 && RegExp(r'^[A-Z]{3}$').hasMatch(modelCurrency ?? '')
+        ? modelCurrency!
+        : (textAmount?.currency ?? fallbackCurrency);
+    final name = (fields?['merchant'] as String?)?.trim() ?? '';
+    final merchant = rejected ||
+            const {'receipt', 'receipt entry', 'manual entry', 'null'}.contains(name.toLowerCase()) ||
+            ReceiptTextValidation.looksLikeAddress(name)
+        ? ''
+        : name;
+    final category = rejected ? '' : (fields?['suggestedCategory'] as String?)?.trim() ?? '';
+    final String? errorMessage;
+    if (rejected || (sourceChannel == 'share' && !hasImage && amount == 0 &&
+        !looksLikeReceiptOrTransaction(text))) {
+      errorMessage = 'This does not look like a receipt or payment alert.';
+    } else if (hasImage && amount == 0) {
+      errorMessage = switch ((source, cloudFailed, localPhotoFailure)) {
+        (_, true, _) =>
+          'Cloud AI couldn’t process this photo. You can enter the details manually.',
+        (InferenceSource.inCloud, _, _) =>
+          'Cloud AI couldn’t identify the total. Enter the amount manually.',
+        (_, _, 'unavailable') =>
+          'On-device AI isn’t available on this phone.',
+        (_, _, 'notReady') =>
+          'The on-device AI model needs to finish downloading first.',
+        _ =>
+          'On-device AI couldn’t read the total from this photo.',
+      };
+    } else if (!hasImage && text.isEmpty) {
+      errorMessage = 'Paste receipt text or import a photo first.';
+    } else {
+      errorMessage = null;
+    }
+
     return ReceiptDraft(
       id: 'draft_${DateTime.now().microsecondsSinceEpoch}',
-      merchant: guessMerchant,
-      itemSummary: '',
-      amountMinor: parsed?.amountMinor ?? 0,
-      currency: parsed?.currency ?? fallbackCurrency,
-      suggestedCategory: _guessCategory(rawText ?? ''),
+      merchant: merchant,
+      itemSummary: merchant.isEmpty && amount > 0
+          ? 'Total found. Add the transaction name before saving.'
+          : (fields?['itemSummary'] as String?) ?? '',
+      amountMinor: amount,
+      currency: currency,
+      suggestedCategory: category.isEmpty || category == 'null' ? 'Other' : category,
       occurredAt: DateTime.now(),
-      inferenceSource: InferenceSource.manual,
-      modelName: null,
+      inferenceSource: source,
+      modelName: modelName,
       sourceHash: sourceHash,
       sourceChannel: sourceChannel,
-      rawSnippet: rawText,
-      confidence: parsed != null ? 0.5 : 0.0,
-      errorMessage: (rawText == null || rawText.trim().isEmpty)
-          ? 'Paste receipt/alert text or import a screenshot first.'
-          : null,
+      rawSnippet: amount > 0 ? '$currency ${(amount / 100).toStringAsFixed(2)}' : null,
+      confidence: (fields?['confidence'] as num?)?.toDouble() ?? 0,
+      errorMessage: errorMessage,
     );
   }
 
@@ -389,6 +340,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
           suggestedCategory: category,
           inferenceSource: source,
           modelName: nativeRes['modelName'] as String?,
+          fallbackReason: nativeRes['fallbackReason'] as String?,
           confidence: (nativeRes['confidence'] as num?)?.toDouble() ?? 0.85,
           needsManualTotal: amount == null,
           extractedText: extractedText,
@@ -430,6 +382,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
             suggestedCategory: (decoded['suggestedCategory'] as String?) ?? 'Shopping',
             inferenceSource: InferenceSource.inCloud,
             modelName: cloudModelName,
+            fallbackReason: 'The on-device check could not be completed.',
             confidence: (decoded['confidence'] as num?)?.toDouble() ?? 0.85,
             needsManualTotal: parsedAmount == null,
           );
@@ -730,80 +683,6 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
       r'(GH[₵¢]|GHS|USD|\$|EUR|€|GBP|£|NGN|₦|KES|KSh|\b(receipt|invoice|order|total|subtotal|amount|paid|debit|credit|sent|transfer|momo|mobile money|payment|spent|transaction|merchant|store|checkout|price|tax|vat|ref)\b)',
       caseSensitive: false,
     ).hasMatch(text);
-  }
-
-  /// Condenses noisy OCR text from a screenshot into one clean essential summary line.
-  static String? summarizeEssentialReceiptText({
-    required String? rawOcrText,
-    required String merchant,
-    required int amountMinor,
-    required String currency,
-  }) {
-    final text = rawOcrText?.trim() ?? '';
-    if (text.isEmpty && amountMinor <= 0) return null;
-
-    final lower = text.toLowerCase();
-    final String prefix;
-    final String verb;
-    if (RegExp(r'\b(credit|received|deposit)\b').hasMatch(lower)) {
-      prefix = 'Credit Alert';
-      verb = 'received from';
-    } else if (RegExp(r'\brefund\b').hasMatch(lower)) {
-      prefix = 'Refund';
-      verb = 'refunded from';
-    } else if (RegExp(r'\b(debit|alert|momo|mobile money|transfer|sent|paid|payment|spent)\b')
-        .hasMatch(lower)) {
-      prefix = 'Debit Alert';
-      verb = 'spent at';
-    } else {
-      prefix = 'Receipt';
-      verb = 'at';
-    }
-
-    final dateMatch = RegExp(
-      r'\b(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4})\b',
-      caseSensitive: false,
-    ).firstMatch(text);
-    final datePart = dateMatch != null ? ' on ${dateMatch.group(1)}' : '';
-
-    String? method;
-    final viaMatch = RegExp(
-      r'\bvia\s+([A-Za-z0-9 &.\-]{2,24}?)(?:\.|,|\n|\bRef\b|$)',
-      caseSensitive: false,
-    ).firstMatch(text);
-    if (viaMatch != null) {
-      method = viaMatch.group(1)!.trim();
-    } else if (RegExp(r'\b(mtn\s+momo|telecel\s+cash|airteltigo\s+money|momo|mobile\s+money|apple\s+pay|bank\s+card|visa|mastercard)\b',
-            caseSensitive: false)
-        .firstMatch(text) case final m?) {
-      method = m.group(1)!.trim();
-    }
-    final methodPart = (method != null && method.isNotEmpty) ? ' via $method' : '';
-
-    final refMatch = RegExp(
-      r'\b(?:Ref|Txn|Transaction\s*ID|Reference)\s*[:#-]?\s*([A-Z0-9-]{4,24})\b',
-      caseSensitive: false,
-    ).firstMatch(text);
-    final refPart = refMatch != null ? ' Ref: ${refMatch.group(1)}.' : '';
-
-    if (amountMinor > 0) {
-      final majorStr = (amountMinor / 100).toStringAsFixed(2);
-      final cleanMerchant = merchant.trim().isEmpty ? 'Merchant' : merchant.trim();
-      return '$prefix: ${currency.toUpperCase()} $majorStr $verb $cleanMerchant$datePart$methodPart.$refPart';
-    }
-
-    // No amount detected: return at most 2 clean non-status-bar lines.
-    final skipRe = RegExp(
-      r'^(\d{1,2}:\d{2}(\s?[AP]M)?|5G|LTE|Wi-?Fi|\d{1,3}%|Done|Back|Close|Cancel)$',
-      caseSensitive: false,
-    );
-    final cleanLines = text
-        .split(RegExp(r'\r?\n'))
-        .map((l) => l.trim())
-        .where((l) => l.length >= 2 && !skipRe.hasMatch(l))
-        .take(2)
-        .toList();
-    return cleanLines.isEmpty ? null : cleanLines.join(' — ');
   }
 
   static String _extractMerchantHint(String? rawText) {

@@ -81,7 +81,11 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
         : null;
 
     if (draft.errorMessage != null && draft.amountMinor <= 0) {
-      _activeDraft = draft.rawSnippet != null ? draft : null;
+      _activeDraft = draft.modelName != null ? draft : null;
+      _currency = draft.currency;
+      _category = _categories.contains(draft.suggestedCategory)
+          ? draft.suggestedCategory
+          : 'Other';
       _duplicateMatch = null;
       if (draft.rawSnippet != null && draft.rawSnippet!.isNotEmpty) {
         _pasteCtrl.text = draft.rawSnippet!;
@@ -131,14 +135,7 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
       context,
       controller: widget.controller,
       pasteController: _pasteCtrl,
-      onProcessingStart: () {
-        if (!mounted) return;
-        setState(() {
-          _processing = true;
-          _statusMessage = null;
-          _statusIsError = false;
-        });
-      },
+      onProcessingStart: _startReceiptProcessing,
     );
     if (!mounted || outcome == null) return;
     setState(() {
@@ -149,6 +146,15 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
       } else if (outcome.draft case final draft?) {
         _applyDraftToForm(draft, imagePath: outcome.imagePath);
       }
+    });
+  }
+
+  void _startReceiptProcessing() {
+    if (!mounted) return;
+    setState(() {
+      _processing = true;
+      _statusMessage = null;
+      _statusIsError = false;
     });
   }
 
@@ -167,22 +173,28 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
       return;
     }
 
-    setState(() {
-      _processing = true;
-      _statusMessage = null;
-      _statusIsError = false;
-    });
-
     try {
-      final draft = await widget.controller.createDraftFromLocalInput(
-        sourceChannel: sourceChannel,
-        rawText: rawText,
-        imagePath: imagePath,
-      );
+      final ReceiptDraft? draft;
+      if (imagePath == null || imagePath.isEmpty) {
+        _startReceiptProcessing();
+        draft = await widget.controller.createDraftFromLocalInput(
+          sourceChannel: sourceChannel,
+          rawText: rawText,
+        );
+      } else {
+        draft = await interpretReceiptPhoto(
+          context,
+          controller: widget.controller,
+          sourceChannel: sourceChannel,
+          rawText: rawText,
+          imagePath: imagePath,
+          onProcessingStart: _startReceiptProcessing,
+        );
+      }
 
       if (!mounted) return;
       setState(() {
-        _applyDraftToForm(draft, imagePath: imagePath);
+        if (draft != null) _applyDraftToForm(draft, imagePath: imagePath);
         _processing = false;
       });
     } catch (_) {
@@ -417,13 +429,12 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
             Center(
               child: Chip(
                 key: const Key('draft_source_badge'),
-                avatar: Icon(
-                  draft.inferenceSource == InferenceSource.onDevice
-                      ? Icons.verified_user_outlined
-                      : Icons.edit_outlined,
-                  size: 16,
-                ),
-                label: Text(draft.inferenceSource.receiptBadgeLabel),
+                avatar: Icon(switch (draft.inferenceSource) {
+                  InferenceSource.onDevice => Icons.memory_rounded,
+                  InferenceSource.inCloud => Icons.cloud_outlined,
+                  _ => Icons.edit_outlined,
+                }, size: 16),
+                label: Text(draft.inferenceLabel),
               ),
             ),
           ],

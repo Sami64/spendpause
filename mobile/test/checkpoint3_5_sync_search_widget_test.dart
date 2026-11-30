@@ -201,7 +201,7 @@ void main() {
       );
       final draftSource = find.byKey(const Key('draft_source_badge'));
       await reach(draftSource);
-      expect(find.text('Processed on this device'), findsOneWidget);
+      expect(find.text('On-device AI · Gemini Nano 4 Preview'), findsOneWidget);
 
       final confirm = find.byKey(const Key('confirm_transaction_btn'));
       await reach(confirm);
@@ -219,6 +219,10 @@ void main() {
       await tester.pumpAndSettle();
       await enter(const Key('check_product_field'), 'Wireless earbuds');
       await enter(const Key('check_amount_field'), '100');
+      expect(
+        find.text('On-device first · Cloud fallback allowed'),
+        findsOneWidget,
+      );
       final preview = find.byKey(const Key('run_purchase_check_btn'));
       await reach(preview);
       await tester.runAsync(() => tester.tap(preview));
@@ -228,6 +232,10 @@ void main() {
       await reach(find.byKey(const Key('projected_after_purchase_text')));
       expect(find.text('GH₵520 after purchase'), findsOneWidget);
       expect(find.text('On-device AI'), findsOneWidget);
+      expect(
+        find.text('Gemini Nano 4 Preview · Firebase AI Logic'),
+        findsOneWidget,
+      );
 
       final pause = find.byKey(const Key('wait_24h_btn'));
       await reach(pause);

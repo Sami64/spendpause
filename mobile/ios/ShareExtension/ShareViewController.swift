@@ -1,7 +1,5 @@
-import ImageIO
 import UIKit
 import UniformTypeIdentifiers
-import Vision
 
 @objc private protocol _SpendPauseURLOpener {
   @objc(openURL:options:completionHandler:)
@@ -102,7 +100,7 @@ final class ShareViewController: UIViewController {
     let items = (extensionContext?.inputItems as? [NSExtensionItem]) ?? []
     var sharedText: String?
     var sharedImagePath: String?
-    var sharedEmptyImage = false
+    var imageTransferFailed = false
 
     for item in items {
       let providers = item.attachments ?? []
@@ -115,15 +113,14 @@ final class ShareViewController: UIViewController {
               let dest = groupDir.appendingPathComponent(
                 "shared_receipt_\(Int(Date().timeIntervalSince1970 * 1000)).jpg"
               )
-              try? jpeg.write(to: dest)
-              sharedImagePath = dest.path
-            } else {
-              let ocr = await recognizeTextOnDevice(image: image)
-              if let ocr, !ocr.isEmpty {
-                sharedText = String(ocr.prefix(2500))
-              } else {
-                sharedEmptyImage = true
+              do {
+                try jpeg.write(to: dest, options: .atomic)
+                sharedImagePath = dest.path
+              } catch {
+                imageTransferFailed = true
               }
+            } else {
+              imageTransferFailed = true
             }
             break
           }
@@ -142,9 +139,17 @@ final class ShareViewController: UIViewController {
           }
         }
       }
-      if sharedText != nil || sharedImagePath != nil || sharedEmptyImage {
+      if sharedText != nil || sharedImagePath != nil || imageTransferFailed {
         break
       }
+    }
+
+    if imageTransferFailed {
+      showFallbackCard(
+        title: "Couldn’t transfer this photo",
+        detail: "Open SpendPause and pick the photo from Use a receipt."
+      )
+      return
     }
 
     var components = URLComponents()
@@ -156,9 +161,6 @@ final class ShareViewController: UIViewController {
     }
     if let sharedText, !sharedText.isEmpty {
       queryItems.append(URLQueryItem(name: "text", value: sharedText))
-    }
-    if sharedEmptyImage {
-      queryItems.append(URLQueryItem(name: "emptyImage", value: "1"))
     }
     components.queryItems = queryItems.isEmpty ? nil : queryItems
 
@@ -176,9 +178,8 @@ final class ShareViewController: UIViewController {
       if opened {
         self.extensionContext?.completeRequest(returningItems: [], completionHandler: nil)
       } else {
-        let preview = sharedEmptyImage
-          ? "No readable text found in this image. Open SpendPause to enter details manually."
-          : (sharedText?.replacingOccurrences(of: "\n", with: " · ") ?? "Receipt ready to review in SpendPause.")
+        let preview = sharedText?.replacingOccurrences(of: "\n", with: " · ")
+          ?? "Receipt ready to review in SpendPause."
         self.showFallbackCard(
           title: "Ready to review in SpendPause",
           detail: preview
@@ -210,43 +211,6 @@ final class ShareViewController: UIViewController {
           continuation.resume(returning: nil)
         }
       }
-    }
-  }
-
-  private func recognizeTextOnDevice(image: UIImage) async -> String? {
-    guard let cgImage = image.cgImage else { return nil }
-    let orientation = Self.cgOrientation(from: image.imageOrientation)
-    return await withCheckedContinuation { continuation in
-      DispatchQueue.global(qos: .userInitiated).async {
-        let request = VNRecognizeTextRequest { req, _ in
-          let observations = req.results as? [VNRecognizedTextObservation] ?? []
-          let lines = observations.compactMap { $0.topCandidates(1).first?.string }
-          continuation.resume(returning: lines.isEmpty ? nil : lines.joined(separator: "\n"))
-        }
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-
-        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
-        do {
-          try handler.perform([request])
-        } catch {
-          continuation.resume(returning: nil)
-        }
-      }
-    }
-  }
-
-  private static func cgOrientation(from orientation: UIImage.Orientation) -> CGImagePropertyOrientation {
-    switch orientation {
-    case .up: return .up
-    case .down: return .down
-    case .left: return .left
-    case .right: return .right
-    case .upMirrored: return .upMirrored
-    case .downMirrored: return .downMirrored
-    case .leftMirrored: return .leftMirrored
-    case .rightMirrored: return .rightMirrored
-    @unknown default: return .up
     }
   }
 

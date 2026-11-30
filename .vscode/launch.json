@@ -1,0 +1,74 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "SpendPause Mobile (Debug)",
+      "type": "dart",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/mobile",
+      "program": "lib/main.dart",
+      "flutterMode": "debug"
+    },
+    {
+      "name": "SpendPause Mobile (Profile)",
+      "type": "dart",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/mobile",
+      "program": "lib/main.dart",
+      "flutterMode": "profile",
+      "toolArgs": [
+        "--dart-define=SPENDPAUSE_APP_CHECK_DEBUG=true"
+      ]
+    },
+    {
+      "name": "SpendPause Mobile (Release)",
+      "type": "dart",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/mobile",
+      "program": "lib/main.dart",
+      "flutterMode": "release"
+    },
+    {
+      "name": "SpendPause Mobile (Tests)",
+      "type": "dart",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/mobile",
+      "program": "test/"
+    },
+    {
+      "name": "SpendPause Chrome Extension (Sample Store)",
+      "type": "chrome",
+      "request": "launch",
+      "url": "http://127.0.0.1:4173/checkout.html",
+      "webRoot": "${workspaceFolder}/extension",
+      "userDataDir": true,
+      "preLaunchTask": "Prepare Chrome Extension & Sample Store",
+      "runtimeArgs": [
+        "--disable-extensions-except=${workspaceFolder}/extension/dist",
+        "--load-extension=${workspaceFolder}/extension/dist"
+      ]
+    },
+    {
+      "name": "SpendPause Extension Tests (Vitest)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/extension",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "test"
+      ],
+      "console": "integratedTerminal",
+      "internalConsoleOptions": "neverOpen"
+    }
+  ],
+  "compounds": [
+    {
+      "name": "SpendPause: Mobile + Chrome Extension",
+      "configurations": [
+        "SpendPause Mobile (Debug)",
+        "SpendPause Chrome Extension (Sample Store)"
+      ],
+      "stopAll": true
+    }
+  ]
+}

@@ -223,11 +223,15 @@ class SpendPauseController extends ChangeNotifier {
     String? rawText,
     String? imagePath,
     String? fallbackCurrency,
+    bool allowPhotoCloudFallback = false,
+    bool retryPhotoInCloud = false,
   }) async {
     final draft = await ai.interpretPrivateReceipt(
       sourceChannel: sourceChannel,
       rawText: rawText,
       imagePath: imagePath,
+      allowPhotoCloudFallback: allowPhotoCloudFallback,
+      retryPhotoInCloud: retryPhotoInCloud,
       fallbackCurrency: fallbackCurrency ?? primaryCurrency,
     );
     if (draft.errorMessage == null || draft.amountMinor > 0) {

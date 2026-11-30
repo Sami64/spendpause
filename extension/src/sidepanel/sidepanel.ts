@@ -5,6 +5,7 @@ import {
   prepareOnDeviceModel,
   verifyAppCheckToken,
 } from '../ai/hybridAiService';
+import { checkoutAiMode, checkoutModelLabel } from '../core/checkoutAiPresentation';
 import { calculateBudgetImpact } from '../core/budgetMath';
 import { ONBOARDING_COMPLETE_KEY } from '../core/onboarding';
 import { formatMinorUnits, normalizeCurrencyCode, parseCurrencyAmountToMinor } from '../core/money';
@@ -249,6 +250,7 @@ async function renderLiveCheckoutCard(): Promise<void> {
   if (refresh !== checkoutRefresh) return;
   const label = byId('active-store-label');
   const storeName = byId('active-store-name');
+  const mode = byId('live-ai-mode');
   const body = byId('live-checkout-body');
   const source = byId('live-source-pill');
   const enable = byId<HTMLButtonElement>('btn-enable-store');
@@ -263,6 +265,7 @@ async function renderLiveCheckoutCard(): Promise<void> {
     label.textContent = 'Open a store’s checkout to check the total here.';
     label.hidden = false;
     storeName.hidden = true;
+    mode.hidden = true;
     enable.hidden = true;
     storeControls.classList.add('hidden');
     body.classList.add('hidden');
@@ -270,11 +273,12 @@ async function renderLiveCheckoutCard(): Promise<void> {
     return;
   }
 
-  const [enabled, hasPermission, stored, summary] = await Promise.all([
+  const [enabled, hasPermission, stored, summary, prefs] = await Promise.all([
     isOriginEnabled(origin),
     local ? true : chrome.permissions.contains({ origins: [`${origin}/*`] }),
     chrome.storage.local.get('spendpause_live_checkout'),
     getCachedBudgetSummary(),
+    getPreferences(),
   ]);
   if (refresh !== checkoutRefresh) return;
   const allowed = enabled && hasPermission;
@@ -288,6 +292,8 @@ async function renderLiveCheckoutCard(): Promise<void> {
 
   storeName.textContent = page!.hostname.replace(/^www\./, '');
   storeName.hidden = false;
+  mode.textContent = checkoutAiMode(prefs.cloudFallbackOptIn);
+  mode.hidden = false;
   label.textContent = allowed ? 'Looking for a checkout total…' : 'Let SpendPause read your checkout total.';
   label.hidden = hasResult;
   body.classList.toggle('hidden', !hasResult);
@@ -305,6 +311,7 @@ async function renderLiveCheckoutCard(): Promise<void> {
   if (renderedCheckout === signature) return;
   renderedCheckout = signature;
 
+  const model = checkoutModelLabel(parsed);
   const needsTotal = parsed.needsManualTotal || parsed.amountMinor === null;
   const total = parsed.amountMinor === null ? '' : formatMinorUnits(parsed.amountMinor, parsed.currency);
   const remaining = impact?.projectedAfterPurchaseMinor;
@@ -330,6 +337,8 @@ async function renderLiveCheckoutCard(): Promise<void> {
       ${category.overLimitByMinor > 0 ? 'over' : 'left in'} your ${escapeHtml(category.name)} limit
     </p>` : ''}
     ${note ? `<p class="inline-note">${escapeHtml(note)}</p>` : ''}
+    ${model ? `<p class="muted">${escapeHtml(model)}</p>` : ''}
+    ${model && parsed.fallbackReason ? `<p class="muted">${escapeHtml(parsed.fallbackReason)}</p>` : ''}
     ${needsTotal ? '' : `<div class="checkout-actions">
       <button id="btn-live-pause" type="button" class="btn primary">Wait 24 hours</button>
       <button id="btn-live-cheaper" type="button" class="btn secondary">Find lower prices</button>
@@ -353,7 +362,7 @@ async function renderLiveCheckoutCard(): Promise<void> {
     await chrome.storage.local.set({
       spendpause_live_checkout: {
         ...live, checkedAt: new Date().toISOString(),
-        parsed: { ...parsed, ...value, needsManualTotal: false, inferenceSource: 'MANUAL', sourceLabel: 'Entered manually', modelName: null },
+        parsed: { ...parsed, ...value, needsManualTotal: false, inferenceSource: 'MANUAL', sourceLabel: 'Entered manually', modelName: null, fallbackReason: undefined },
       },
     });
   });
@@ -858,6 +867,7 @@ async function init(): Promise<void> {
   cloudToggle.checked = prefs.cloudFallbackOptIn;
   cloudToggle.addEventListener('change', async () => {
     await savePreferences({ cloudFallbackOptIn: cloudToggle.checked });
+    await renderLiveCheckoutCard();
   });
 
   const enable = byId<HTMLButtonElement>('btn-enable-store');

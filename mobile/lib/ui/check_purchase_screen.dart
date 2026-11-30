@@ -28,6 +28,10 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
   bool _searching = false;
   String? _pauseBanner;
 
+  String get _textAiMode => widget.controller.cloudFallbackOptIn
+      ? 'On-device first · Cloud fallback allowed'
+      : 'On-device only';
+
   @override
   void dispose() {
     _productCtrl.dispose();
@@ -44,12 +48,12 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
       options: const [
         (
           value: _CheckoutOption.camera,
-          label: 'Take a photo',
+          label: 'Take a photo (on-device only)',
           icon: Icons.camera_alt_outlined,
         ),
         (
           value: _CheckoutOption.gallery,
-          label: 'Pick a screenshot',
+          label: 'Pick a screenshot (on-device only)',
           icon: Icons.photo_library_outlined,
         ),
         (
@@ -84,18 +88,7 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
                   decoration: const InputDecoration(labelText: 'Checkout text'),
                 ),
                 const SizedBox(height: 12),
-                AnimatedBuilder(
-                  animation: widget.controller,
-                  builder: (context, _) => SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Use cloud AI when needed'),
-                    subtitle: const Text(
-                      'Only cleaned checkout text is shared.',
-                    ),
-                    value: widget.controller.cloudFallbackOptIn,
-                    onChanged: widget.controller.setCloudFallbackOptIn,
-                  ),
-                ),
+                Text(_textAiMode),
               ],
             ),
             actions: [
@@ -313,7 +306,13 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+          SpendNote(
+            _imagePath == null
+                ? _textAiMode
+                : 'On-device only · Checkout photo stays on this device',
+          ),
+          const SizedBox(height: 12),
           FilledButton(
             key: const Key('run_purchase_check_btn'),
             onPressed: _checking ? null : _runCheck,
@@ -347,24 +346,35 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              res.productTitle,
-                              style: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                          Chip(
-                            key: const Key('purchase_check_source_badge'),
-                            label: Text(
-                              res.inferenceSource.purchaseCheckBadgeLabel,
-                            ),
-                          ),
-                        ],
+                      Text(
+                        res.productTitle,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.bold),
                       ),
+                      Chip(
+                        key: const Key('purchase_check_source_badge'),
+                        label: Text(
+                          res.inferenceSource == InferenceSource.manual
+                              ? (res.amountMinor == null
+                                    ? 'Manual total needed'
+                                    : 'Total checked without AI')
+                              : res.inferenceSource.purchaseCheckBadgeLabel,
+                        ),
+                      ),
+                      if (res.modelName case final model?)
+                        SpendNote(switch (model) {
+                          'apple-foundation-models-system-language-model' =>
+                            'Apple Foundation Models · Firebase AI Logic',
+                          'gemini-nano-4-preview' =>
+                            'Gemini Nano 4 Preview · Firebase AI Logic',
+                          'gemini-nano-4-fast-preview' =>
+                            'Gemini Nano 4 Fast Preview · Firebase AI Logic',
+                          'gemini-nano-stable' =>
+                            'Gemini Nano · Firebase AI Logic',
+                          _ => '$model · Firebase AI Logic',
+                        }),
+                      if (res.fallbackReason case final reason?)
+                        SpendNote(reason),
                       const SizedBox(height: 8),
                       if (res.errorMessage case final message?)
                         Padding(

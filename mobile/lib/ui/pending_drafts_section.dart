@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../data/spendpause_controller.dart';
-import '../domain/models.dart';
 import '../domain/money.dart';
 import 'log_transaction_screen.dart';
 import 'spend_style.dart';
@@ -52,7 +51,7 @@ class PendingDraftsSection extends StatelessWidget {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '${draft.suggestedCategory} · via ${draft.sourceChannel} · ${draft.inferenceSource.receiptBadgeLabel}',
+                              '${draft.suggestedCategory} · via ${draft.sourceChannel} · ${draft.inferenceLabel}',
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
                           ],

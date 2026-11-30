@@ -65,6 +65,7 @@ export interface ParsedPurchaseCheck {
   sourceLabel: string;
   modelName: string | null;
   needsManualTotal: boolean;
+  fallbackReason?: string;
   errorMessage?: string;
 }
 

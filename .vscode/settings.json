@@ -1,0 +1,4 @@
+{
+  "debug.showInStatusBar": "always",
+  "dart.flutterHotReloadOnSave": "manual"
+}

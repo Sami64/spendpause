@@ -94,7 +94,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               // ignore invalid URL
             }
           }
-          sendResponse({ ok: true, enabled });
+          const { cloudFallbackOptIn } = await getPreferences();
+          sendResponse({ ok: true, enabled, cloudFallbackOptIn });
           return;
         }
 
