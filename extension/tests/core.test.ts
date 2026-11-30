@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { formatMinorUnits, parseCurrencyAmountToMinor } from '../src/core/money';
-import { sanitizeCheckoutPayload } from '../src/core/sanitizer';
+import { sanitizeCheckoutItems, sanitizeCheckoutPayload } from '../src/core/sanitizer';
 import { calculateBudgetImpact } from '../src/core/budgetMath';
 import { extractLabeledAmountFromText } from '../src/core/checkoutDetector';
 import { needsSearchProduct, parsePriceSearchText } from '../src/core/priceSearch';
@@ -28,6 +28,12 @@ describe('Money minor units & formatting', () => {
     expect(
       parseCurrencyAmountToMinor('Estimated GH₵120 - GH₵145 (calculated later)')
     ).toBeNull();
+  });
+
+  it('detects a standalone Ghana cedi symbol without relying on the store domain', () => {
+    const line = extractLabeledAmountFromText('Cart Subtotal\n₵ 525.00\nTotal\n₵ 515.00\nSaved ₵ 10.00', /^Total$/i);
+    expect(parseCurrencyAmountToMinor(line, 'USD')).toEqual({ amountMinor: 51500, currency: 'GHS' });
+    expect(parseCurrencyAmountToMinor('₵ 500.00 - ₵ 515.00', 'USD')).toBeNull();
   });
 });
 
@@ -62,6 +68,15 @@ describe('Price search', () => {
 });
 
 describe('Cloud-eligible payload sanitizer allowlist', () => {
+  it('preserves a battery capacity next to a model number while redacting a phone number', () => {
+    const title = 'PowerJet 501 50000mAh 85W Fast Charging Power Bank';
+    const item = { title, currency: 'GHS', amountMinor: 52500 };
+    const clean = sanitizeCheckoutPayload({ productTitle: title, visibleSummaryText: `${title}\nContact: 024 123 4567` });
+    expect(clean.productTitle).toBe(title);
+    expect(clean.visibleSummaryText).toBe(`${title}\nContact: [redacted]`);
+    expect(sanitizeCheckoutItems([item])).toEqual([item]);
+  });
+
   it('strips balances, account details, emails, phone numbers, and card digits', () => {
     const clean = sanitizeCheckoutPayload({
       merchantName: 'SpendPause Market',

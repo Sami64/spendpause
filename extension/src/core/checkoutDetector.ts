@@ -20,7 +20,7 @@ const PAYMENT_CONTAINER_RE = /(?:card-number|credit-card|payment-form|cvv|cvc|ca
 const PLACE_ORDER_RE =
   /\b(place\s+(?:your\s+)?order(?:\s+in\s+[a-z]{3})?|complete\s+(?:your\s+)?(?:purchase|order)|pay\s+now|confirm\s+(?:and\s+pay|order)|proceed\s+to\s+pay|buy\s+now\s+with)\b/i;
 
-const CURRENCY_VALUE_RE = /(?:GH[₵¢]|GH[SC]|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?/i;
+const CURRENCY_VALUE_RE = /(?:GH[₵¢]|₵|GH[SC]|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?/i;
 
 function isElementVisible(el: HTMLElement): boolean {
   if (typeof el.getClientRects === 'function') {
@@ -48,13 +48,21 @@ function hasCurrencyText(el: HTMLElement): boolean {
   return CURRENCY_VALUE_RE.test(txt);
 }
 
-function findCheckoutItems(doc: Document, summary: HTMLElement, isJumia: boolean, currency: string): CheckoutLineItem[] {
+function findCheckoutItems(doc: Document, summary: HTMLElement, host: string, currency: string): CheckoutLineItem[] {
+  const isJumia = host === 'jumia.com.gh';
+  const isOraimo = host === 'gh.oraimo.com';
   const rows = isJumia
     ? doc.querySelectorAll<HTMLElement>('.crs-w._shp .crs > .itm')
-    : summary.querySelectorAll<HTMLElement>('[data-checkout-item], [data-order-item], .order-item, .line-item');
+    : isOraimo
+      ? doc.querySelectorAll<HTMLElement>('.overview-products > .checkout-product')
+      : summary.querySelectorAll<HTMLElement>('[data-checkout-item], [data-order-item], .order-item, .line-item');
+  const titleSelector = isJumia ? 'p.-elli2'
+    : isOraimo ? '.product-title' : '[data-item-title], .order-item-title, .line-item-title';
+  const priceSelector = isJumia ? 'p.-ptxs.-gy5'
+    : isOraimo ? '.product-price' : '[data-item-price], .order-item-price, .line-item-price';
   return sanitizeCheckoutItems(Array.from(rows).filter(isElementVisible).map((row) => {
-    const label = row.querySelector<HTMLElement>(isJumia ? 'p.-elli2' : '[data-item-title], .order-item-title, .line-item-title');
-    const price = row.querySelector<HTMLElement>(isJumia ? 'p.-ptxs.-gy5' : '[data-item-price], .order-item-price, .line-item-price');
+    const label = row.querySelector<HTMLElement>(titleSelector);
+    const price = row.querySelector<HTMLElement>(priceSelector);
     const image = isJumia ? row.querySelector<HTMLImageElement>('img[alt]') : null;
     const title = (label && isElementVisible(label) && label.textContent?.trim()) || image?.alt || '';
     const amount = price ? parseCurrencyAmountToMinor(price.textContent ?? '', currency) : null;
@@ -62,7 +70,7 @@ function findCheckoutItems(doc: Document, summary: HTMLElement, isJumia: boolean
   }));
 }
 
-function findOrderSummaryElement(doc: Document): {
+function findOrderSummaryElement(doc: Document, isOraimo: boolean): {
   element: HTMLElement | null;
   explicit: boolean;
 } {
@@ -72,6 +80,7 @@ function findOrderSummaryElement(doc: Document): {
   }
 
   const selectors = [
+    ...(isOraimo ? ['.checkout-summary'] : []),
     '[data-checkout-summary]',
     '#subtotals-marketplace-table',
     '#spc-order-summary',
@@ -122,6 +131,22 @@ function findOrderSummaryElement(doc: Document): {
   }
 
   return { element: null, explicit: false };
+}
+
+function readOraimoTotal(summary: HTMLElement): string {
+  const labels = summary.querySelectorAll<HTMLElement>(':scope > .summary-item > .summary-key');
+  const totalLabel = Array.from(labels).find((label) =>
+    /^total$/i.test(label.textContent?.trim() ?? '') && isElementVisible(label)
+  );
+  const value = totalLabel?.parentElement?.querySelector<HTMLElement>(':scope > .summary-val');
+  if (!value || !isElementVisible(value)) return '';
+
+  // Oraimo renders the payable amount as direct text and savings in a nested span.
+  return Array.from(value.childNodes)
+    .filter((node) => node.nodeType === Node.TEXT_NODE)
+    .map((node) => node.textContent)
+    .join('')
+    .trim();
 }
 
 function extractAmountFromRowLabel(
@@ -196,6 +221,8 @@ export function detectCheckoutFromDocument(
   }
 
   const urlLower = urlString.toLowerCase();
+  const hostName = parsedUrl.hostname.replace(/^www\./, '');
+  const isOraimo = hostName === 'gh.oraimo.com';
 
   const pageTypeAttr =
     doc.body?.getAttribute('data-page-type') ??
@@ -211,7 +238,7 @@ export function detectCheckoutFromDocument(
   }
 
   const { element: summaryCandidate, explicit: hasExplicitAnchor } =
-    findOrderSummaryElement(doc);
+    findOrderSummaryElement(doc, isOraimo);
 
   const hasPlaceOrderCta = Array.from(
     doc.querySelectorAll<HTMLElement>(
@@ -238,9 +265,8 @@ export function detectCheckoutFromDocument(
   }
 
   const summaryRoot = summaryCandidate ?? doc.body;
-  const hostName = parsedUrl.hostname.replace(/^www\./, '');
   const hostBrand = hostName.split('.')[0] ?? 'Store';
-  const defaultBrand = hostBrand.charAt(0).toUpperCase() + hostBrand.slice(1);
+  const defaultBrand = isOraimo ? 'Oraimo' : hostBrand.charAt(0).toUpperCase() + hostBrand.slice(1);
 
   const merchantName =
     doc.querySelector('[data-merchant-name]')?.textContent?.trim() ??
@@ -285,7 +311,10 @@ export function detectCheckoutFromDocument(
       '[data-order-total], .order-total, .grand-total, .grand-total-price, [data-testid="grand-total-price"], .payment-due__price'
     );
 
-  const totalText =
+  const oraimoTotal = isOraimo && summaryRoot.matches('.checkout-summary')
+    ? readOraimoTotal(summaryRoot)
+    : null;
+  const totalText = oraimoTotal ?? (
     (totalEl && isElementVisible(totalEl) ? totalEl.textContent?.trim() : '') ||
     extractAmountFromRowLabel(
       summaryRoot,
@@ -317,13 +346,13 @@ export function detectCheckoutFromDocument(
       bodyRawText,
       /^(?:estimated\s+)?total\s*:?/i,
       /\b(subtotal|before\s+tax)\b/i
-    );
+    ));
 
   const defaultCurrency = hostName.endsWith('.co.uk')
     ? 'GBP'
     : hostName.endsWith('.de') || hostName.endsWith('.fr') || hostName.endsWith('.es')
       ? 'EUR'
-      : hostName.endsWith('.com')
+      : hostName.endsWith('.com') && !isOraimo
         ? 'USD'
         : 'GHS';
 
@@ -338,7 +367,7 @@ export function detectCheckoutFromDocument(
     shippingParsed?.currency ??
     defaultCurrency;
 
-  const items = findCheckoutItems(doc, summaryRoot, hostName === 'jumia.com.gh', currency);
+  const items = findCheckoutItems(doc, summaryRoot, hostName, currency);
   const productTitle = items.length > 1 ? `${merchantName} Checkout Order`
     : items[0]?.title || productEl?.textContent?.trim() || `${merchantName} Checkout Order`;
 
