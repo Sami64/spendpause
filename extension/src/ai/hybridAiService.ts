@@ -1,3 +1,4 @@
+import { resolveCheckoutTotal } from '../core/checkoutTotal';
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import {
   initializeAppCheck,
@@ -15,11 +16,10 @@ import {
   type AI,
 } from 'firebase/ai';
 import {
-  CLOUD_FALLBACK_MODEL,
   FIREBASE_CONFIG,
-  SEARCH_GROUNDING_MODEL,
   getAppCheckDebugToken,
 } from '../config/firebaseConfig';
+import { getCloudModel } from '../config/aiModelConfig';
 import { sanitizeCheckoutPayload } from '../core/sanitizer';
 import { formatMinorUnits, normalizeCurrencyCode } from '../core/money';
 import { needsSearchProduct } from '../core/priceSearch';
@@ -175,9 +175,9 @@ export async function prepareOnDeviceModel(
 function buildCheckoutPrompt(payload: SanitizedCheckoutPayload): string {
   return [
     'Extract structured purchase check fields from ONLY the Visible summary below.',
-    'Return ONLY valid JSON with keys: productTitle (string), merchantName (string), amountMinor (integer minor units or null if uncertain/range), currency (3-letter ISO code), suggestedCategory (one of: Groceries, Shopping, Transport, Dining, Bills & Utilities, Health, Entertainment, Other), confidence (number 0..1).',
+    'Return ONLY valid JSON with keys: isCheckout (boolean, false only for non-checkout pages; a checkout may have an unknown total), productTitle (string), merchantName (string), amountMinor (integer minor units or null if uncertain/range), currency (3-letter ISO code), suggestedCategory (one of: Groceries, Shopping, Transport, Dining, Bills & Utilities, Health, Entertainment, Other), confidence (number 0..1).',
     'Rules:',
-    '- Read the exact Order Total from the Visible summary and convert major units to integer minor units by multiplying by 100 (remove decimal point).',
+    '- Identify the final payable amount using the visible payment or order cues, including labels like Pay now, then read the exact amount from the Visible summary and convert major units to integer minor units by multiplying by 100 (remove decimal point).',
     '- Use "Shopping" for retail items such as electronics, consoles, earbuds, headphones, clothing, shoes, home goods, and general e-commerce orders.',
     '- Use "Entertainment" only for streaming subscriptions, movies, concerts, or digital-only tickets.',
     '- If the total is a range or says calculated later, set amountMinor to null and confidence <= 0.4.',
@@ -260,6 +260,7 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
 
   const responseSchema = Schema.object({
     properties: {
+      isCheckout: Schema.boolean(),
       productTitle: Schema.string(),
       merchantName: Schema.string(),
       amountMinor: Schema.integer({ nullable: true }),
@@ -270,10 +271,11 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
     optionalProperties: ['amountMinor'],
   });
 
+  const checkoutModel = await getCloudModel('ai_checkout_model');
   const model = getGenerativeModel(ai, {
     mode: resolvedMode,
     inCloudParams: {
-      model: CLOUD_FALLBACK_MODEL,
+      model: checkoutModel,
       generationConfig: {
         temperature: 0.1,
         maxOutputTokens: 256,
@@ -287,6 +289,7 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
         responseConstraint: {
           type: 'object',
           properties: {
+            isCheckout: { type: 'boolean' },
             productTitle: { type: 'string' },
             merchantName: { type: 'string' },
             amountMinor: { type: ['integer', 'null'] },
@@ -295,6 +298,7 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
             confidence: { type: 'number' },
           },
           required: [
+            'isCheckout',
             'productTitle',
             'merchantName',
             'currency',
@@ -328,7 +332,7 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
     } else if (rawSource === FirebaseInferenceSource.IN_CLOUD || rawSource === 'in_cloud') {
       inferenceSource = 'IN_CLOUD';
       sourceLabel = resolvedMode === InferenceMode.ONLY_IN_CLOUD ? 'Cloud AI' : 'Cloud fallback';
-      modelName = response.modelVersion || CLOUD_FALLBACK_MODEL;
+      modelName = response.modelVersion || checkoutModel;
     } else {
       // Never assume source without SDK reporting it
       throw new Error(
@@ -338,36 +342,8 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
 
     const parsed = extractJsonObject(response.text());
 
-    const currencyRaw =
-      typeof parsed?.currency === 'string' && /^[A-Z]{3}$/i.test(parsed.currency.trim())
-        ? normalizeCurrencyCode(parsed.currency)
-        : sanitized.currency;
-
-    let amountMinor: number | null = sanitized.totalMinor;
-    const llmAmount =
-      typeof parsed?.amountMinor === 'number' &&
-      Number.isFinite(parsed.amountMinor) &&
-      parsed.amountMinor >= 0
-        ? Math.round(parsed.amountMinor)
-        : null;
-
-    // Validate the extracted order total:
-    // 1. If the DOM deterministically extracted an exact total, prefer it over a mismatched
-    //    or hallucinated LLM amount (prevents small on-device models from misreading digits).
-    // 2. If DOM total was null, only accept llmAmount when its digits appear in the visible summary.
-    if (sanitized.totalMinor !== null) {
-      amountMinor = sanitized.totalMinor;
-    } else if (llmAmount !== null) {
-      const majorWhole = String(Math.floor(llmAmount / 100));
-      const majorExact = (llmAmount / 100).toFixed(2);
-      const summaryNormalized = sanitized.visibleSummaryText.replace(/,/g, '');
-      const appearsInSummary =
-        summaryNormalized.includes(majorExact) ||
-        summaryNormalized.includes(majorWhole);
-      const confidenceVal =
-        typeof parsed?.confidence === 'number' ? parsed.confidence : 0;
-      amountMinor = appearsInSummary && confidenceVal >= 0.6 ? llmAmount : null;
-    }
+    const { amountMinor, currency, needsManualTotal } =
+      resolveCheckoutTotal(sanitized, parsed);
 
     const rawCategory =
       typeof parsed?.suggestedCategory === 'string'
@@ -395,7 +371,8 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
           ? parsed.merchantName.trim().slice(0, 80)
           : sanitized.merchantName,
       amountMinor,
-      currency: currencyRaw,
+      isCheckout: typeof parsed?.isCheckout === 'boolean' ? parsed.isCheckout : undefined,
+      currency,
       suggestedCategory,
       confidence,
       inferenceSource,
@@ -404,7 +381,7 @@ export async function analyzeCheckoutWithFirebaseAI(params: {
       fallbackReason: inferenceSource === 'IN_CLOUD' && resolvedMode === InferenceMode.PREFER_ON_DEVICE
         ? 'The on-device check could not be completed.'
         : undefined,
-      needsManualTotal: amountMinor === null,
+      needsManualTotal,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -435,10 +412,11 @@ export async function findCheaperOptionsWithSearch(params: {
   const reference = request.amountMinor === null ? null : formatMinorUnits(request.amountMinor, currency);
   const query = `Cheaper alternatives or lower prices for "${safeTitle}"${reference ? ` compared to ${reference}` : ''}`;
 
+  const searchModel = await getCloudModel('ai_search_model');
   try {
     const { ai } = ensureFirebaseRuntime();
     const model = getGenerativeModel(ai, {
-      model: SEARCH_GROUNDING_MODEL,
+      model: searchModel,
       tools: [{ googleSearch: {} }],
       generationConfig: {
         temperature: 0.2,
@@ -487,7 +465,7 @@ export async function findCheaperOptionsWithSearch(params: {
       searchSuggestionsHtml,
       inferenceSource: 'ONLINE_SEARCH',
       sourceLabel: 'Online search',
-      modelName: SEARCH_GROUNDING_MODEL,
+      modelName: searchModel,
     };
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err);
@@ -502,7 +480,7 @@ export async function findCheaperOptionsWithSearch(params: {
       searchSuggestionsHtml: null,
       inferenceSource: 'ONLINE_SEARCH',
       sourceLabel: 'Online search',
-      modelName: SEARCH_GROUNDING_MODEL,
+      modelName: searchModel,
       errorMessage: friendlyError,
     };
   }

@@ -7,6 +7,9 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   KES: 'KSh ',
 };
 
+export const currencyCodePattern = [...Intl.supportedValuesOf('currency'), 'GHC'].join('|');
+const printedCurrency = new RegExp(`\\b(${currencyCodePattern})(?=\\s*\\d)|\\d\\s+(${currencyCodePattern})\\b`, 'i');
+
 export function normalizeCurrencyCode(currency: string): string {
   const code = currency.trim().toUpperCase();
   return code === 'GHC' ? 'GHS' : code;
@@ -32,18 +35,34 @@ export function parseCurrencyAmountToMinor(
   if (!cleaned) return null;
 
   let currency = normalizeCurrencyCode(fallbackCurrency);
-  if (/₵|GH¢|\bGH[SC](?![a-z])|cedi/i.test(cleaned)) {
+  const printedCode = printedCurrency.exec(cleaned);
+  const explicitCode = printedCode && normalizeCurrencyCode(printedCode[1] ?? printedCode[2]);
+  if (explicitCode) {
+    currency = explicitCode;
+  } else if (/₵|GH¢|cedi/i.test(cleaned)) {
     currency = 'GHS';
-  } else if (/USD|\$/i.test(cleaned)) {
-    currency = 'USD';
-  } else if (/EUR|€/i.test(cleaned)) {
+  } else if (/CA\$/i.test(cleaned)) {
+    currency = 'CAD';
+  } else if (/AU?\$/i.test(cleaned)) {
+    currency = 'AUD';
+  } else if (/R\$/i.test(cleaned)) {
+    currency = 'BRL';
+  } else if (/\$/.test(cleaned)) {
+    if (!['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'HKD', 'MXN'].includes(currency)) currency = 'USD';
+  } else if (/€/.test(cleaned)) {
     currency = 'EUR';
-  } else if (/GBP|£/i.test(cleaned)) {
+  } else if (/£/.test(cleaned)) {
     currency = 'GBP';
+  } else if (/₦/.test(cleaned)) {
+    currency = 'NGN';
+  } else if (/KSh/i.test(cleaned)) {
+    currency = 'KES';
+  } else if (/₹/.test(cleaned)) {
+    currency = 'INR';
   }
 
   // Reject explicit ranges like "GH₵120 - GH₵145" as ambiguous
-  if (/\d[\d,.]*\s*[-–—to]+\s*(?:GH[₵¢]|₵|GH[SC]|\$|€|£)?\s*\d/i.test(cleaned)) {
+  if (/\d[\d,.]*\s*[-–—to]+\s*(?:GH[₵¢]|₵|[A-Z]{3}|\$|€|£|₦|₹)?\s*\d/i.test(cleaned)) {
     return null;
   }
 

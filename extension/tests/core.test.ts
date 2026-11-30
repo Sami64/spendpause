@@ -1,7 +1,9 @@
+import { estimateCheckoutImpact } from '../src/core/budgetEstimate';
 import { describe, it, expect } from 'vitest';
 import { formatMinorUnits, parseCurrencyAmountToMinor } from '../src/core/money';
 import { sanitizeCheckoutItems, sanitizeCheckoutPayload } from '../src/core/sanitizer';
 import { calculateBudgetImpact } from '../src/core/budgetMath';
+import { resolveCheckoutTotal } from '../src/core/checkoutTotal';
 import { extractLabeledAmountFromText } from '../src/core/checkoutDetector';
 import { needsSearchProduct, parsePriceSearchText } from '../src/core/priceSearch';
 import type { BudgetSummarySync } from '../src/core/types';
@@ -239,4 +241,56 @@ describe('Real-store checkout text extraction (Amazon & Microsoft)', () => {
       currency: 'USD',
     });
   });
+});
+
+
+describe('Checkout total confirmation', () => {
+  const model = { isCheckout: true, amountMinor: 10000, currency: 'GHS', confidence: 0.9 };
+
+  it('accepts a model total grounded in a payment action on an unfamiliar checkout', () => {
+    const evidence = sanitizeCheckoutPayload({ currency: 'GHS', visibleSummaryText: 'Pay now: GH₵100' });
+    expect(resolveCheckoutTotal(evidence, model)).toEqual({
+      amountMinor: 10000, currency: 'GHS', needsManualTotal: false,
+    });
+  });
+
+  it('requires confirmation for disagreements, competing totals, and unrelated numbers', () => {
+    const disagrees = sanitizeCheckoutPayload({ currency: 'GHS', totalMinor: 12000 });
+    expect(resolveCheckoutTotal(disagrees, model)).toEqual({
+      amountMinor: 12000, currency: 'GHS', needsManualTotal: true,
+    });
+    for (const visibleSummaryText of [
+      'Pay now: GH₵100 - GH₵120',
+      'Pay now: GH₵100\nAmount due: GH₵120',
+      'Subtotal: GH₵100',
+      'Pay now: GH₵1000',
+    ]) {
+      const evidence = sanitizeCheckoutPayload({ currency: 'GHS', visibleSummaryText });
+      expect(resolveCheckoutTotal(evidence, model).needsManualTotal).toBe(true);
+    }
+  });
+});
+
+
+it('retains the currency printed on non-USD checkouts', () => {
+  expect(parseCurrencyAmountToMinor('KES 300', 'USD')).toEqual({ amountMinor: 30000, currency: 'KES' });
+  expect(parseCurrencyAmountToMinor('CA$12.50', 'USD')).toEqual({ amountMinor: 1250, currency: 'CAD' });
+});
+
+it('uses a reference-rate estimate for a foreign-currency checkout projection', async () => {
+  const summary: BudgetSummarySync = {
+    ownerUid: 'test-owner', revision: 1,
+    currency: 'GHS', trackedBalanceMinor: 100000, upcomingBillsTotalMinor: 0,
+    projectedAfterBillsMinor: null, sharingEnabled: true,
+    categories: [], updatedAt: new Date().toISOString(),
+  };
+  const impact = await estimateCheckoutImpact({
+    summary, purchaseAmountMinor: 500, purchaseCurrency: 'EUR', suggestedCategory: 'Shopping',
+  }, async (from, to) => {
+    expect([from, to]).toEqual(['EUR', 'GHS']);
+    return 15;
+  });
+  expect(impact.conversionEstimated).toBe(true);
+  expect(impact.currency).toBe('GHS');
+  expect(impact.projectedAfterPurchaseMinor).toBe(92500);
 });

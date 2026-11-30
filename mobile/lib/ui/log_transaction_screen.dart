@@ -28,6 +28,10 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
   final _pasteCtrl = TextEditingController();
   final _merchantCtrl = TextEditingController();
   final _amountCtrl = TextEditingController();
+  final _accountAmountCtrl = TextEditingController();
+  int _conversionRequest = 0;
+  bool _loadingEstimate = false;
+  bool _accountAmountEstimated = false;
 
   ReceiptDraft? _activeDraft;
   TransactionRecord? _duplicateMatch;
@@ -57,10 +61,19 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
     super.initState();
     _currency = widget.controller.primaryCurrency;
     if (widget.controller.accounts.isNotEmpty) {
-      _selectedAccountId = widget.controller.accounts.first.id;
+      _selectedAccountId =
+          (widget.controller.accounts
+                      .where(
+                        (account) =>
+                            account.currency.toUpperCase() == _currency,
+                      )
+                      .firstOrNull ??
+                  widget.controller.accounts.first)
+              .id;
     }
     if (widget.initialDraft != null) {
       _applyDraftToForm(widget.initialDraft!);
+      _refreshAccountAmount();
     } else if (widget.initialSharedText != null ||
         widget.initialImagePath != null) {
       _pasteCtrl.text = widget.initialSharedText ?? '';
@@ -127,6 +140,7 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
     _pasteCtrl.dispose();
     _merchantCtrl.dispose();
     _amountCtrl.dispose();
+    _accountAmountCtrl.dispose();
     super.dispose();
   }
 
@@ -145,6 +159,7 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
         _statusIsError = true;
       } else if (outcome.draft case final draft?) {
         _applyDraftToForm(draft, imagePath: outcome.imagePath);
+        _refreshAccountAmount();
       }
     });
   }
@@ -194,7 +209,10 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
 
       if (!mounted) return;
       setState(() {
-        if (draft != null) _applyDraftToForm(draft, imagePath: imagePath);
+        if (draft != null) {
+          _applyDraftToForm(draft, imagePath: imagePath);
+          _refreshAccountAmount();
+        }
         _processing = false;
       });
     } catch (_) {
@@ -207,11 +225,65 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
     }
   }
 
+  AccountRecord? get _selectedAccount => widget.controller.accounts
+      .where((account) => account.id == _selectedAccountId)
+      .firstOrNull;
+
+  String get _entryCurrency =>
+      Money.parse(_amountCtrl.text, fallbackCurrency: _currency)?.currency ??
+      _currency;
+
+  String? get _conversionCurrency {
+    final currency = _selectedAccount?.currency.toUpperCase();
+    return currency == _entryCurrency ? null : currency;
+  }
+
+  Future<void> _refreshAccountAmount() async {
+    final request = ++_conversionRequest;
+    final amount = Money.parse(_amountCtrl.text, fallbackCurrency: _currency);
+    final currency = _conversionCurrency;
+    _accountAmountCtrl.clear();
+    _accountAmountEstimated = false;
+    _loadingEstimate =
+        currency != null && amount != null && amount.amountMinor > 0;
+    if (!_loadingEstimate || amount == null || currency == null) return;
+    final rate = await widget.controller.exchangeRates.rate(
+      amount.currency,
+      currency,
+    );
+    if (!mounted || request != _conversionRequest) return;
+    setState(() {
+      _loadingEstimate = false;
+      if (rate == null) return;
+      final estimate = (amount.amountMinor * rate).round();
+      if (estimate <= 0) return;
+      _accountAmountCtrl.text = (estimate / 100).toStringAsFixed(2);
+      _accountAmountEstimated = true;
+    });
+  }
+
   Future<void> _confirmPayment() async {
     final parsed = Money.parse(_amountCtrl.text, fallbackCurrency: _currency);
     if (parsed == null || parsed.amountMinor <= 0) {
       setState(() {
         _statusMessage = 'Enter an amount greater than zero.';
+        _statusIsError = true;
+      });
+      return;
+    }
+    final accountCurrency = _conversionCurrency;
+    final accountAmount = accountCurrency == null
+        ? null
+        : Money.parse(
+            _accountAmountCtrl.text,
+            fallbackCurrency: accountCurrency,
+          );
+    if (accountCurrency != null &&
+        (accountAmount == null ||
+            accountAmount.amountMinor <= 0 ||
+            accountAmount.currency != accountCurrency)) {
+      setState(() {
+        _statusMessage = 'Enter the amount charged in $accountCurrency.';
         _statusIsError = true;
       });
       return;
@@ -231,6 +303,9 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
       await widget.controller.confirmReceiptDraft(
         draft: editedDraft,
         selectedAccountId: _selectedAccountId,
+        accountAmountMinor: accountAmount?.amountMinor,
+        accountCurrency: accountCurrency,
+        accountAmountEstimated: _accountAmountEstimated,
         type: _entryType,
       );
     } else {
@@ -244,6 +319,9 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
           category: _category,
           occurredAt: DateTime.now(),
           accountId: _selectedAccountId,
+          accountAmountMinor: accountAmount?.amountMinor,
+          accountCurrency: accountCurrency,
+          accountAmountEstimated: _accountAmountEstimated,
           inferenceSource:
               _activeDraft?.inferenceSource ?? InferenceSource.manual,
           modelName: _activeDraft?.modelName,
@@ -363,7 +441,12 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                decoration: InputDecoration(labelText: 'Amount ($_currency)'),
+                decoration: InputDecoration(
+                  labelText: 'Amount ($_entryCurrency)',
+                ),
+                onChanged: (_) => setState(() {
+                  _refreshAccountAmount();
+                }),
               ),
               DropdownButtonFormField<String>(
                 initialValue: _category,
@@ -389,9 +472,34 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
                         ),
                       )
                       .toList(),
-                  onChanged: (v) => setState(() => _selectedAccountId = v),
+                  onChanged: (v) => setState(() {
+                    _selectedAccountId = v;
+                    _refreshAccountAmount();
+                  }),
                 ),
               ],
+              if (_conversionCurrency case final currency?)
+                TextField(
+                  controller: _accountAmountCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: _accountAmountEstimated
+                        ? 'Estimated account amount ($currency)'
+                        : 'Account amount ($currency)',
+                    helperText: _loadingEstimate
+                        ? 'Getting exchange rate…'
+                        : _accountAmountEstimated
+                        ? 'Reference rate. Edit to match the bank charge.'
+                        : 'Enter the amount charged to this account.',
+                  ),
+                  onChanged: (_) => setState(() {
+                    _conversionRequest++;
+                    _loadingEstimate = false;
+                    _accountAmountEstimated = false;
+                  }),
+                ),
             ],
           ),
           if (_statusMessage != null) ...[
@@ -410,7 +518,7 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
           const SizedBox(height: 16),
           FilledButton(
             key: const Key('confirm_transaction_btn'),
-            onPressed: _processing ? null : _confirmPayment,
+            onPressed: _processing || _loadingEstimate ? null : _confirmPayment,
             child: const Text('Save transaction'),
           ),
           if (widget.initialDraft case final initialDraft?) ...[
@@ -431,7 +539,8 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
                 key: const Key('draft_source_badge'),
                 avatar: Icon(switch (draft.inferenceSource) {
                   InferenceSource.onDevice => Icons.memory_rounded,
-                  InferenceSource.inCloud => Icons.cloud_outlined,
+                  InferenceSource.inCloud ||
+                  InferenceSource.cloudAi => Icons.cloud_outlined,
                   _ => Icons.edit_outlined,
                 }, size: 16),
                 label: Text(draft.inferenceLabel),

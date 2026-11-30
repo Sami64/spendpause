@@ -60,6 +60,10 @@ class Money {
       currency = 'GBP';
     }
 
+    final currencyCode = RegExp(r'^(?:([A-Za-z]{3})\s+(?=\d))|(?:\d\s+([A-Za-z]{3})$)').firstMatch(trimmed);
+    final explicitCode = currencyCode?.group(1) ?? currencyCode?.group(2);
+    if (explicitCode != null) currency = explicitCode.toUpperCase();
+
     final match = RegExp(r'(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?').firstMatch(trimmed);
     if (match == null) return null;
 

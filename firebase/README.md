@@ -55,3 +55,15 @@ cd firebase
 npx -y firebase-tools@latest deploy --only auth --project fb-ailogic26vrt-3233
 npx -y firebase-tools@latest deploy --only firestore --project fb-ailogic26vrt-3233
 ```
+
+### Model configuration
+
+The Remote Config template defines `ai_checkout_model`, `ai_receipt_model`,
+`ai_search_model`, and `ai_coach_model`. Use Gemini model IDs supported by
+Firebase AI Logic for the selected capability. The search model needs Google
+Search grounding. The coach model needs function calling and streaming.
+
+Mobile fetches model names on launch. Chrome refreshes its checkout and search
+model names when the side panel opens and shares those values with its service
+worker. Both clients use built-in defaults before a successful fetch. On-device
+models remain selected by the platform runtime.

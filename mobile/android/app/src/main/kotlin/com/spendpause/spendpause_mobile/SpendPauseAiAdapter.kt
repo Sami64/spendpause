@@ -205,6 +205,15 @@ class SpendPauseAiAdapter(private val context: Context) {
         return null
     }
 
+    suspend fun askPurchaseCoachLocalOnly(prompt: String): Map<String, String>? =
+        withTimeoutOrNull(20_000) {
+            val (response, label) = tryOnDeviceOnlyCascade(prompt, null)
+                ?: return@withTimeoutOrNull null
+            val text = response.text?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return@withTimeoutOrNull null
+            mapOf("text" to text, "modelName" to (response.modelVersion?.takeIf { it.isNotBlank() } ?: label))
+        }
+
     private suspend fun receiptModelFailure(): String? = withTimeoutOrNull(2500) {
         val statuses = onDeviceCandidates.map { (option, _) ->
             try {
@@ -255,9 +264,9 @@ class SpendPauseAiAdapter(private val context: Context) {
 
         val promptText = buildString {
             appendLine("Extract private receipt fields on-device from ONLY the provided input.")
-            appendLine("Return ONLY JSON: {\"isReceipt\": boolean (false if unrelated to a receipt, invoice, bill, or payment alert), \"merchant\": string, \"itemSummary\": string, \"essentialSummary\": string (one concise sentence summarizing ONLY the essential transaction details like \"Debit Alert: GHS 80.00 spent at Makola Fresh Mart on 2026-11-21 via Bank Card. Ref: TXN-882104.\"), \"amountMinor\": integer, \"currency\": string (3-letter ISO code), \"suggestedCategory\": \"Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Other\", \"confidence\": 0.0..1.0}")
+            appendLine("Return ONLY JSON: {\"isReceipt\": boolean (false if unrelated to a receipt, checkout, price tag, invoice, bill, or payment alert), \"merchant\": string, \"itemSummary\": string, \"essentialSummary\": string (one concise sentence summarizing ONLY the essential transaction details like \"Debit Alert: GHS 80.00 spent at Makola Fresh Mart on 2026-11-21 via Bank Card. Ref: TXN-882104.\"), \"amountMinor\": integer, \"currency\": string (3-letter ISO code), \"suggestedCategory\": \"Groceries|Shopping|Transport|Dining|Bills & Utilities|Health|Entertainment|Other\", \"confidence\": 0.0..1.0}")
             appendLine("For merchant, prefer the purchased item or subscription name for a single-item receipt, otherwise use the seller. Never use a customer name, billing address, or street address. Use null if uncertain. Categorize the purchase itself; ignore billing section keywords.")
-            appendLine("Use the amount paid or final total. Ignore subtotals, line-item prices, and balances. Convert the amount to integer minor units. Default currency: $fallbackCurrency. Never invent numbers.")
+            appendLine("Use the amount paid or final total, or the displayed price for a single price tag. Ignore subtotals, other line-item prices, and balances. Convert the amount to integer minor units. Default currency: $fallbackCurrency. Never invent numbers.")
             if (receiptText.isNotBlank()) {
                 appendLine("Receipt text:")
                 appendLine(receiptText.take(1400))
@@ -294,6 +303,7 @@ class SpendPauseAiAdapter(private val context: Context) {
         visibleSummaryText: String,
         imagePath: String?,
         allowCloudFallback: Boolean,
+        cloudModelName: String,
     ): Map<String, Any?> {
 
         val bitmap = decodeDownscaledBitmap(imagePath)
@@ -351,7 +361,7 @@ class SpendPauseAiAdapter(private val context: Context) {
         // 2. If opted in and no raw image is sent (text-only sanitized summary), run Firebase AI Logic cloud fallback
         if (allowCloudFallback && bitmap == null) {
             val cloudModel = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-                modelName = CLOUD_FALLBACK_MODEL,
+                modelName = cloudModelName,
                 onDeviceConfig = OnDeviceConfig(
                     mode = InferenceMode.PREFER_ON_DEVICE,
                     modelOption = OnDeviceModelOption.STABLE,
@@ -378,7 +388,7 @@ class SpendPauseAiAdapter(private val context: Context) {
                 "confidence" to (parsed?.optDouble("confidence", 0.85) ?: 0.85),
                 "inferenceSource" to sourceWire,
                 "modelName" to when (sourceWire) {
-                    "IN_CLOUD" -> CLOUD_FALLBACK_MODEL
+                    "IN_CLOUD" -> cloudModelName
                     "ON_DEVICE" -> "gemini-nano-stable"
                     else -> null
                 },

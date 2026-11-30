@@ -5,6 +5,8 @@ import type { BudgetImpactProjection, CheckoutLineItem, ParsedPurchaseCheck } fr
 
 const CARD_HOST_ID = 'spendpause-checkout-card-host';
 
+let manualPageUrl: string | null = null;
+let activeCheck = 0;
 let lastCheckedFingerprint: string | null = null;
 let dismissedForFingerprint: string | null = null;
 let pendingDebounceTimer: number | null = null;
@@ -213,15 +215,16 @@ function renderCard(params: {
         <p class="sp-item">${escapeHtml(parsed.productTitle)}</p>
         ${needsTotal ? `
           <form class="sp-manual" id="sp-total-form">
-            <label for="sp-manual-total">Checkout total</label>
+            <label for="sp-manual-total">Confirm checkout total</label>
             <div class="sp-manual-row">
-              <input class="sp-input" id="sp-manual-total" name="total" type="text" inputmode="decimal" required />
-              <button class="sp-btn sp-btn-primary" type="submit">Check total</button>
+              <input class="sp-input" id="sp-manual-total" name="total" type="text" inputmode="decimal" value="${escapeHtml(total)}" required />
+              <button class="sp-btn sp-btn-primary" type="submit">Confirm total</button>
             </div>
           </form>` : `
           <div class="sp-metric">
             <p class="sp-sub">Checkout total</p>
             <p class="sp-impact">${escapeHtml(total)}</p>
+            ${impact?.conversionEstimated ? `<p class="sp-sub">Estimated in ${escapeHtml(impact.currency)} · ${escapeHtml(formatMinorUnits(impact.purchaseAmountMinor, impact.currency))}</p>` : ''}
             ${remainingBalance ? `<p class="sp-sub">Balance after purchase <strong class="${(remaining ?? 0) < 0 ? 'warn' : ''}">${escapeHtml(remainingBalance)}</strong></p>` : ''}
           </div>`}
         ${!needsTotal && limit ? `<p class="sp-alert ${limit.overLimitByMinor > 0 ? 'danger' : 'ok'}">
@@ -270,6 +273,7 @@ function renderCard(params: {
 
       const response = await safeSendMessage({
         type: 'RECALCULATE_MANUAL_TOTAL',
+        pageUrl: window.location.href,
         amountMinor: parsedManual.amountMinor,
         currency: parsedManual.currency,
         suggestedCategory: parsed.suggestedCategory,
@@ -366,22 +370,28 @@ async function evaluateCurrentPage(force = false): Promise<void> {
     return;
   }
 
+  const pageUrl = window.location.href;
+  if (force) manualPageUrl = pageUrl;
   const origin = window.location.origin;
   const permissionRes = await safeSendMessage({ type: 'GET_STORE_ENABLED', origin });
 
   if (!permissionRes?.ok || !permissionRes.enabled) {
+    manualPageUrl = null;
     removeCard();
     return;
   }
 
   let detected: DetectedCheckout | null = null;
   try {
-    detected = detectCheckoutFromDocument(document, window.location.href);
+    detected = detectCheckoutFromDocument(document, pageUrl, force);
   } catch {
     return;
   }
 
+  if (window.location.href !== pageUrl) return;
+
   if (!detected) {
+    if (manualPageUrl === pageUrl) return;
     removeCard();
     lastCheckedFingerprint = null;
     return;
@@ -395,6 +405,7 @@ async function evaluateCurrentPage(force = false): Promise<void> {
     return;
   }
 
+  const check = ++activeCheck;
   lastCheckedFingerprint = detected.fingerprint;
   renderCard({
     anchorElement: detected.anchorElement,
@@ -407,10 +418,12 @@ async function evaluateCurrentPage(force = false): Promise<void> {
     type: 'CHECK_PURCHASE',
     payload: detected.payload,
     items: detected.items,
-    pageUrl: window.location.href,
+    pageUrl,
+    manual: force,
   });
 
-  if (lastCheckedFingerprint !== detected.fingerprint) return;
+  if (check !== activeCheck || window.location.href !== pageUrl ||
+      lastCheckedFingerprint !== detected.fingerprint) return;
   if (!result?.ok) {
     renderCard({
       anchorElement: detected.anchorElement,
@@ -421,10 +434,11 @@ async function evaluateCurrentPage(force = false): Promise<void> {
     return;
   }
 
-  const parsed: ParsedPurchaseCheck = {
-    ...result.parsed,
-    needsManualTotal: detected.needsManualTotal || result.parsed.needsManualTotal,
-  };
+  if (result.parsed.isCheckout === false && !force) {
+    removeCard();
+    return;
+  }
+  const parsed: ParsedPurchaseCheck = result.parsed;
   lastParsedCheck = parsed;
 
   renderCard({
@@ -496,4 +510,4 @@ if (!spWin.__SPENDPAUSE_EVALUATE__) {
   };
 }
 
-void spWin.__SPENDPAUSE_EVALUATE__(true);
+void spWin.__SPENDPAUSE_EVALUATE__();

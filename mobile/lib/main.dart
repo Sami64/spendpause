@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'data/ai_model_config.dart';
 import 'data/firebase_sync_service.dart';
 import 'data/local_database.dart';
 import 'data/native_ai_bridge.dart';
@@ -27,6 +30,7 @@ Future<SpendPauseController> _loadSpendPause() async {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
+    unawaited(AiModelConfig.refresh());
     const useAppCheckDebug =
         kDebugMode || bool.fromEnvironment('SPENDPAUSE_APP_CHECK_DEBUG');
     const appCheckDebugToken = String.fromEnvironment(

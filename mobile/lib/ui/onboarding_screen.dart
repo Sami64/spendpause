@@ -1,3 +1,4 @@
+import 'base_currency_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,12 +24,6 @@ class OnboardingScreen extends StatefulWidget {
 enum _SetupStep { welcome, account, appearance, localAi, wallet }
 
 class _OnboardingScreenState extends State<OnboardingScreen> {
-  static const _currencies = {
-    'GHS': 'Ghana cedi',
-    'USD': 'US dollar',
-    'EUR': 'Euro',
-    'GBP': 'Pound sterling',
-  };
   static const _names = {
     AccountType.bank: 'Bank',
     AccountType.momo: 'MoMo',
@@ -93,48 +88,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   Future<void> _pickCurrency() async {
     FocusManager.instance.primaryFocus?.unfocus();
-    final currency = await showModalBottomSheet<String>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      constraints: const BoxConstraints(maxWidth: 480),
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
-          ? AnimationStyle.noAnimation
-          : null,
-      builder: (context) {
-        final theme = Theme.of(context);
-        return SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('Currency', style: theme.textTheme.titleLarge),
-                const SizedBox(height: 12),
-                for (final entry in _currencies.entries)
-                  ListTile(
-                    dense: false,
-                    selected: entry.key == _currency,
-                    selectedTileColor: theme.colorScheme.primaryContainer,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    title: Text(entry.value),
-                    subtitle: Text(entry.key),
-                    trailing: entry.key == _currency
-                        ? const Icon(Icons.check_rounded)
-                        : null,
-                    onTap: () => Navigator.pop(context, entry.key),
-                  ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
+    final currency = await showBaseCurrencyPicker(context, _currency);
     if (mounted && currency != null) {
       setState(() {
         _currency = currency;

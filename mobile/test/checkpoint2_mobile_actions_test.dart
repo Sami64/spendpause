@@ -1,14 +1,19 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_common_ffi.dart';
 
+import 'package:spendpause_mobile/data/ai_model_config.dart';
 import 'package:spendpause_mobile/data/firebase_sync_service.dart';
 import 'package:spendpause_mobile/data/local_database.dart';
 import 'package:spendpause_mobile/data/native_ai_bridge.dart';
+import 'package:spendpause_mobile/data/purchase_coach.dart';
 import 'package:spendpause_mobile/data/spendpause_controller.dart';
 import 'package:spendpause_mobile/domain/models.dart';
 import 'package:spendpause_mobile/domain/sanitizer.dart';
+import 'package:spendpause_mobile/ui/purchase_coach_screen.dart';
 
 class FakeVerifiedNativeAiGateway implements SpendPauseAiGateway {
   FakeVerifiedNativeAiGateway({
@@ -68,6 +73,7 @@ class FakeVerifiedNativeAiGateway implements SpendPauseAiGateway {
     String currency = 'GHS',
     int? totalMinor,
     String? imagePath,
+    bool retryPhotoInCloud = false,
   }) async {
     return PurchaseCheckResult(
       productTitle: productTitle,
@@ -102,6 +108,233 @@ class FakeVerifiedNativeAiGateway implements SpendPauseAiGateway {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'coach reports only local aggregates for the selected scenario',
+    () async {
+      sqfliteFfiInit();
+      final db = await SpendPauseLocalDatabase.open(
+        customPath: inMemoryDatabasePath,
+        factory: databaseFactoryFfi,
+      );
+      addTearDown(db.close);
+      final controller = SpendPauseController(
+        db: db,
+        ai: FakeVerifiedNativeAiGateway(),
+        sync: NoopSyncGateway(),
+      );
+      addTearDown(controller.dispose);
+      final now = DateTime(2026, 11, 30);
+      controller.accounts = [
+        AccountRecord(
+          id: 'private-account',
+          name: 'Private bank',
+          type: AccountType.bank,
+          currency: 'GHS',
+          openingBalanceMinor: 50000,
+          createdAt: now,
+        ),
+      ];
+      controller.obligations = [
+        BillObligation(
+          id: 'private-rent',
+          title: 'Private landlord',
+          amountMinor: 25000,
+          currency: 'GHS',
+          dueDate: now.add(const Duration(days: 2)),
+        ),
+        BillObligation(
+          id: 'next-month',
+          title: 'Later bill',
+          amountMinor: 20000,
+          currency: 'GHS',
+          dueDate: now.add(const Duration(days: 12)),
+        ),
+      ];
+      controller.categoryLimits = const [
+        CategoryLimit(
+          id: 'private-limit',
+          category: 'Groceries',
+          period: BudgetPeriod.weekly,
+          limitMinor: 15000,
+          currency: 'GHS',
+        ),
+      ];
+      final facts = PurchaseCoachFacts(
+        controller: controller,
+        amountMinor: 10000,
+        currency: 'GHS',
+        category: 'Shopping',
+        isEstimate: true,
+      );
+      final bills = facts.read(CoachTool.getUpcomingBills, now);
+      expect(bills, {
+        'currency': 'GHS',
+        'unpaidBillsCount': 1,
+        'unpaidBillsTotalMinor': 25000,
+        'afterBillsWithoutPurchaseMinor': 25000,
+        'afterBillsWithPurchaseMinor': 15000,
+        'purchaseAmountIsEstimate': true,
+      });
+      expect(
+        facts.read(
+          CoachTool.getCategoryLimitStatus,
+          now,
+          limitCategory: 'Groceries',
+        ),
+        {
+          'currency': 'GHS',
+          'purchaseAppliesToLimits': false,
+          'limits': [
+            {
+              'period': 'weekly',
+              'remainingMinor': 15000,
+              'remainingAfterPurchaseMinor': 15000,
+            },
+          ],
+          'purchaseAmountIsEstimate': true,
+        },
+      );
+
+      final display = formatCoachSummary({
+        'purchaseMinor': 85996,
+        'balanceMinor': 981115,
+      }, 'GHS');
+      expect(display, {'purchase': 'GH₵859.96', 'balance': 'GH₵9,811.15'});
+
+      const channel = MethodChannel('spendpause/test_local_purchase_coach');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var text = 'You can cover the logged bills.';
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'askPurchaseCoachLocalOnly');
+        final prompt = call.arguments['prompt'] as String;
+        expect(prompt, contains('Can I cover my bills?'));
+        expect(prompt, isNot(contains('Private bank')));
+        expect(prompt, isNot(contains('Private landlord')));
+        return {'text': text, 'modelName': 'gemini-nano-4-preview'};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      Future<LocalCoachAnswer?> ask() => askLocalPurchaseCoach(
+        question: 'Can I cover my bills?',
+        facts: facts,
+        channel: channel,
+      );
+      expect(await ask(), (text: text, modelName: 'gemini-nano-4-preview'));
+      text = 'NO_ANSWER.';
+      expect(await ask(), isNull);
+    },
+  );
+
+  testWidgets('coach retries the original question only after confirmation', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final db = (await tester.runAsync(() async {
+      sqfliteFfiInit();
+      return SpendPauseLocalDatabase.open(
+        customPath: inMemoryDatabasePath,
+        factory: databaseFactoryFfi,
+      );
+    }))!;
+    addTearDown(db.close);
+    final controller = SpendPauseController(
+      db: db,
+      ai: FakeVerifiedNativeAiGateway(),
+      sync: NoopSyncGateway(),
+    );
+    addTearDown(controller.dispose);
+    const channel = MethodChannel('com.spendpause.app/ai_logic');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var localCalls = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'askPurchaseCoachLocalOnly');
+      localCalls++;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final cloudQuestions = <String>[];
+    final cloudHistories = <List<CoachExchange>>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PurchaseCoachScreen(
+          facts: PurchaseCoachFacts(
+            controller: controller,
+            amountMinor: 500,
+            currency: 'USD',
+            category: 'Shopping',
+          ),
+          cloudAnswer:
+              ({
+                required question,
+                required modelName,
+                required facts,
+                required history,
+              }) async* {
+                cloudQuestions.add(question);
+                cloudHistories.add(history);
+                yield (tool: CoachTool.getUpcomingBills, text: null);
+                yield (tool: null, text: 'Here is your budget comparison.');
+              },
+        ),
+      ),
+    );
+    const question = 'Can I cover my bills?';
+    await tester.enterText(find.byType(TextField), question);
+    await tester.pumpAndSettle();
+    final ask = find.byTooltip('Send question');
+    await tester.ensureVisible(ask);
+    await tester.tap(ask);
+    await tester.pumpAndSettle();
+    expect(localCalls, 1);
+    expect(cloudQuestions, isEmpty);
+
+    final retry = find.text('Retry with cloud AI');
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(cloudQuestions, isEmpty);
+
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Allow for this chat'));
+    await tester.pumpAndSettle();
+    expect(localCalls, 1);
+    expect(cloudQuestions, [question]);
+    expect(find.text('Checked upcoming bills'), findsOneWidget);
+    expect(
+      find.text('Cloud AI · ${AiModelConfig.defaultModel}'),
+      findsOneWidget,
+    );
+    const followUp = 'What if I skip it?';
+    await tester.enterText(find.byType(TextField), followUp);
+    await tester.pumpAndSettle();
+    await tester.tap(ask);
+    await tester.pumpAndSettle();
+    expect(localCalls, 2);
+    expect(cloudQuestions, [question, followUp]);
+    expect(cloudHistories.last.single.question, question);
+    expect(find.text(question), findsOneWidget);
+    expect(find.text(followUp), findsOneWidget);
+    expect(find.text('Cloud fallback on'), findsOneWidget);
+  });
+
+  test(
+    'model configuration accepts Gemini IDs and falls back for invalid values',
+    () {
+      expect(AiModelConfig.resolve('gemini-4-hydrogen'), 'gemini-4-hydrogen');
+      expect(AiModelConfig.resolve(''), AiModelConfig.defaultModel);
+      expect(
+        AiModelConfig.resolve('models/unexpected'),
+        AiModelConfig.defaultModel,
+      );
+    },
+  );
+
   sqfliteFfiInit();
 
   test('Checkpoint 2: Draft leaves GH₵700 unchanged until confirmed -> GH₵620, idempotent retry, duplicate attach, and GH₵100 check projects GH₵520', () async {

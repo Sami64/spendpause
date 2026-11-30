@@ -13,3 +13,17 @@ abstract final class ReceiptTextValidation {
         (street.hasMatch(name) && addressNumber.hasMatch(name));
   }
 }
+
+bool canSearchLowerPrice(String title, int? amountMinor) {
+  final name = title.trim();
+  return amountMinor != null &&
+      amountMinor > 0 &&
+      name.length <= 160 &&
+      RegExp(r'\p{L}', unicode: true).hasMatch(name) &&
+      !const {
+        'purchase check',
+        'receipt entry',
+        'store',
+      }.contains(name.toLowerCase()) &&
+      !ReceiptTextValidation.looksLikeAddress(name);
+}

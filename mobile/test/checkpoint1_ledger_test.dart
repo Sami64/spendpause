@@ -17,6 +17,68 @@ void main() {
     return '${dir.path}/$name.db';
   }
 
+  test('foreign receipts preserve the original and post the editable account debit', () async {
+    final db = await SpendPauseLocalDatabase.open(
+      customPath: await createTempDbPath('fx_receipt'),
+      factory: databaseFactoryFfi,
+    );
+    addTearDown(db.close);
+    final controller = SpendPauseController(
+      db: db,
+      ai: NativeSpendPauseAiGateway(enableFlutterCloudGrounding: false),
+      sync: NoopSyncGateway(),
+    );
+    final now = DateTime(2026, 11, 30);
+    await controller.completeOnboarding(
+      openingAccounts: [
+        AccountRecord(
+          id: 'bank',
+          name: 'Bank',
+          type: AccountType.bank,
+          currency: 'GHS',
+          openingBalanceMinor: 100000,
+          createdAt: now,
+        ),
+      ],
+    );
+    final draft = ReceiptDraft(
+      id: 'draft_fx',
+      merchant: 'Test purchase',
+      amountMinor: 500,
+      currency: 'EUR',
+      suggestedCategory: 'Shopping',
+      occurredAt: now,
+      inferenceSource: InferenceSource.manual,
+      sourceHash: 'fx-receipt',
+      sourceChannel: 'camera',
+    );
+
+    await expectLater(controller.confirmReceiptDraft(draft: draft, selectedAccountId: 'bank'), throwsStateError);
+    expect(controller.accountBalances['bank'], 100000);
+    await controller.confirmReceiptDraft(
+      draft: draft,
+      selectedAccountId: 'bank',
+      accountAmountMinor: 7500,
+      accountCurrency: 'GHS',
+      accountAmountEstimated: true,
+    );
+
+    final saved = controller.transactions.single;
+    expect(saved.amountMinor, 500);
+    expect(saved.currency, 'EUR');
+    expect(saved.accountAmountEstimated, isTrue);
+    expect(controller.accountBalances['bank'], 92500);
+    expect(controller.expensesByCurrency, {'GHS': 7500});
+
+    await controller.saveTransaction(saved.copyWith(
+      accountAmountMinor: 7800,
+      accountAmountEstimated: false,
+    ));
+    expect(controller.transactions.single.amountMinor, 500);
+    expect(controller.transactions.single.accountAmountEstimated, isFalse);
+    expect(controller.accountBalances['bank'], 92200);
+  });
+
   test('Checkpoint 1: Opening balances (550+100+50 = GH₵700), empty history, and persistence across restart', () async {
     final dbPath = await createTempDbPath('restart_test');
     final db1 = await SpendPauseLocalDatabase.open(

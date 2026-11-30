@@ -1,3 +1,4 @@
+import { checkoutPriceTokens } from './checkoutTotal';
 import { parseCurrencyAmountToMinor } from './money';
 import { sanitizeCheckoutItems, sanitizeCheckoutPayload } from './sanitizer';
 import type { CheckoutLineItem, SanitizedCheckoutPayload } from './types';
@@ -18,7 +19,7 @@ const PRODUCT_ONLY_URL_RE = /(?:\/product\/|\/dp\/|\/gp\/product\/|\/item\/|prod
 const PAYMENT_CONTAINER_RE = /(?:card-number|credit-card|payment-form|cvv|cvc|cardholder)/i;
 
 const PLACE_ORDER_RE =
-  /\b(place\s+(?:your\s+)?order(?:\s+in\s+[a-z]{3})?|complete\s+(?:your\s+)?(?:purchase|order)|pay\s+now|confirm\s+(?:and\s+pay|order)|proceed\s+to\s+pay|buy\s+now\s+with)\b/i;
+  /\b(place\s+(?:your\s+)?order(?:\s+in\s+[a-z]{3})?|complete\s+(?:your\s+)?(?:purchase|order)|pay\s+(?:now|securely)|authorize\s+(?:purchase|payment)|confirm\s+(?:and\s+pay|order)|proceed\s+to\s+pay|buy\s+now\s+with)\b/i;
 
 const CURRENCY_VALUE_RE = /(?:GH[₵¢]|₵|GH[SC]|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?/i;
 
@@ -209,10 +210,39 @@ export function extractLabeledAmountFromText(
   return '';
 }
 
+const STRONG_PAYMENT_CUE =
+  /^(?:pay now|pay securely|authorize purchase|authorize payment|place (?:your )?order|confirm and pay|proceed to pay|order total|grand total|total to pay|amount due|due today):/i;
+
+// Arbitrary pages can contain private data. Collect monetary evidence and
+// checkout labels rather than forwarding the page text or form contents.
+function collectVisiblePriceEvidence(doc: Document): string[] {
+  const payable = new Set<string>();
+  const otherPrices = new Set<string>();
+  const walker = doc.createTreeWalker(doc.body, 4);
+  const safeContext = /\b(pay now|pay securely|authorize purchase|authorize payment|place (?:your )?order|confirm and pay|proceed to pay|order total|grand total|total to pay|amount due|due today|subtotal|shipping|delivery|tax|discount|total)\b/i;
+  for (let node = walker.nextNode(), count = 0; node && count < 2500 && payable.size < 8; node = walker.nextNode(), count++) {
+    const element = node.parentElement;
+    const text = node.textContent?.trim() ?? '';
+    const prices = text.length <= 200 ? checkoutPriceTokens(text) : [];
+    if (!prices.length || !element || !isElementVisible(element)) continue;
+    if (element.closest('script, style, textarea, select, [contenteditable], address, [hidden], [aria-hidden="true"], #spendpause-checkout-card-host')) continue;
+    const context = text.match(safeContext)?.[0]
+      ?? element.closest('button, [role="button"]')?.textContent?.match(safeContext)?.[0]
+      ?? element.previousElementSibling?.textContent?.trim().match(safeContext)?.[0]
+      ?? element.parentElement?.previousElementSibling?.textContent?.trim().match(safeContext)?.[0];
+    const line = context ? `${context}: ${prices.join(' / ')}` : prices.join(' / ');
+    if (STRONG_PAYMENT_CUE.test(line)) payable.add(line);
+    else if (otherPrices.size < 8) otherPrices.add(line);
+  }
+  return [...payable, ...otherPrices];
+}
+
 export function detectCheckoutFromDocument(
   doc: Document,
-  urlString: string
+  urlString: string,
+  manual = false,
 ): DetectedCheckout | null {
+  if (!doc.body) return null;
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(urlString);
@@ -228,15 +258,11 @@ export function detectCheckoutFromDocument(
     doc.body?.getAttribute('data-page-type') ??
     doc.querySelector('[data-spendpause-page]')?.getAttribute('data-spendpause-page');
 
-  if (pageTypeAttr === 'product' || pageTypeAttr === 'catalog') {
+  if (!manual && (pageTypeAttr === 'product' || pageTypeAttr === 'catalog')) {
     return null;
   }
 
   const looksLikeProductUrl = PRODUCT_ONLY_URL_RE.test(urlLower);
-  if (looksLikeProductUrl && pageTypeAttr !== 'checkout') {
-    return null;
-  }
-
   const { element: summaryCandidate, explicit: hasExplicitAnchor } =
     findOrderSummaryElement(doc, isOraimo);
 
@@ -245,6 +271,7 @@ export function detectCheckoutFromDocument(
       'button, input[type="submit"], input[name*="placeYourOrder" i], a, [role="button"], #submitOrderButtonId'
     )
   ).some((el) => {
+    if (!isElementVisible(el)) return false;
     const text =
       el.textContent?.trim() ||
       (el as HTMLInputElement).value ||
@@ -255,12 +282,19 @@ export function detectCheckoutFromDocument(
 
   const looksLikeCheckoutUrl = CHECKOUT_URL_RE.test(urlLower);
 
+  if (!manual && looksLikeProductUrl && pageTypeAttr !== 'checkout' && !hasPlaceOrderCta) {
+    return null;
+  }
+
   const isGenuineCheckout =
     pageTypeAttr === 'checkout' ||
     Boolean(summaryCandidate && (hasPlaceOrderCta || looksLikeCheckoutUrl)) ||
     (looksLikeCheckoutUrl && hasPlaceOrderCta);
+  const visiblePrices = isGenuineCheckout ? [] : collectVisiblePriceEvidence(doc);
 
-  if (!isGenuineCheckout) {
+  const hasCheckoutEvidence = visiblePrices.some((line) => STRONG_PAYMENT_CUE.test(line))
+    || (visiblePrices.length > 0 && (hasPlaceOrderCta || looksLikeCheckoutUrl));
+  if (!manual && !isGenuineCheckout && !hasCheckoutEvidence) {
     return null;
   }
 
@@ -359,7 +393,7 @@ export function detectCheckoutFromDocument(
   const subtotalParsed = parseCurrencyAmountToMinor(subtotalText, defaultCurrency);
   const shippingParsed = parseCurrencyAmountToMinor(shippingText, defaultCurrency);
   const discountParsed = parseCurrencyAmountToMinor(discountText, defaultCurrency);
-  const totalParsed = parseCurrencyAmountToMinor(totalText, defaultCurrency);
+  const totalParsed = isGenuineCheckout ? parseCurrencyAmountToMinor(totalText, defaultCurrency) : null;
 
   const currency =
     totalParsed?.currency ??
@@ -372,24 +406,25 @@ export function detectCheckoutFromDocument(
     : items[0]?.title || productEl?.textContent?.trim() || `${merchantName} Checkout Order`;
 
   const summaryLines = [
-    `Order Summary`,
-    `${productTitle}`,
-    subtotalText ? `Subtotal: ${subtotalText}` : '',
-    shippingText ? `Shipping: ${shippingText}` : '',
-    taxText ? `Tax: ${taxText}` : '',
-    discountText ? `Discount: ${discountText}` : '',
-    totalText ? `Order Total: ${totalText}` : '',
+    isGenuineCheckout ? 'Order Summary' : 'Visible price evidence',
+    ...(isGenuineCheckout ? [productTitle] : []),
+    isGenuineCheckout && subtotalText ? `Subtotal: ${subtotalText}` : '',
+    isGenuineCheckout && shippingText ? `Shipping: ${shippingText}` : '',
+    isGenuineCheckout && taxText ? `Tax: ${taxText}` : '',
+    isGenuineCheckout && discountText ? `Discount: ${discountText}` : '',
+    totalParsed ? `Order Total: ${totalText}` : '',
+    ...(totalParsed ? [] : (visiblePrices.length ? visiblePrices : collectVisiblePriceEvidence(doc))),
   ]
     .filter(Boolean)
     .join('\n');
 
   const payload = sanitizeCheckoutPayload({
     merchantName,
-    productTitle,
+    productTitle: isGenuineCheckout ? productTitle : `${defaultBrand} Checkout Order`,
     currency,
-    subtotalMinor: subtotalParsed?.amountMinor ?? null,
-    shippingMinor: shippingParsed?.amountMinor ?? null,
-    discountMinor: discountParsed?.amountMinor ?? null,
+    subtotalMinor: isGenuineCheckout ? subtotalParsed?.amountMinor ?? null : null,
+    shippingMinor: isGenuineCheckout ? shippingParsed?.amountMinor ?? null : null,
+    discountMinor: isGenuineCheckout ? discountParsed?.amountMinor ?? null : null,
     totalMinor: totalParsed?.amountMinor ?? null,
     visibleSummaryText: summaryLines,
   });
@@ -403,6 +438,7 @@ export function detectCheckoutFromDocument(
     payload.shippingMinor ?? 'na',
     payload.discountMinor ?? 'na',
     payload.totalMinor ?? 'ambiguous',
+    payload.visibleSummaryText,
     JSON.stringify(items),
   ].join('|');
 
@@ -410,7 +446,7 @@ export function detectCheckoutFromDocument(
     isCheckout: true,
     fingerprint,
     payload,
-    items,
+    items: isGenuineCheckout ? items : [],
     needsManualTotal: payload.totalMinor === null,
     hasExplicitAnchor,
     anchorElement: hasExplicitAnchor ? summaryCandidate : null,

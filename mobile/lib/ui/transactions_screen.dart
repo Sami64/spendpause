@@ -22,6 +22,10 @@ class TransactionsScreen extends StatelessWidget {
 
     var fromId = controller.accounts.first.id;
     var toId = controller.accounts[1].id;
+    String currencyOf(String id) => controller.accounts
+        .firstWhere((account) => account.id == id)
+        .currency
+        .toUpperCase();
     final amountCtrl = TextEditingController();
     final feeCtrl = TextEditingController(text: '0');
 
@@ -55,13 +59,15 @@ class TransactionsScreen extends StatelessWidget {
                 onChanged: (v) => setModalState(() => toId = v ?? toId),
               ),
               const SizedBox(height: 8),
+              if (currencyOf(fromId) != currencyOf(toId))
+                const Text('Choose accounts with the same currency.'),
               TextField(
                 controller: amountCtrl,
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
                 decoration: InputDecoration(
-                  labelText: 'Amount (${controller.primaryCurrency})',
+                  labelText: 'Amount (${currencyOf(fromId)})',
                 ),
               ),
               const SizedBox(height: 8),
@@ -71,7 +77,7 @@ class TransactionsScreen extends StatelessWidget {
                   decimal: true,
                 ),
                 decoration: InputDecoration(
-                  labelText: 'Fee (${controller.primaryCurrency}, optional)',
+                  labelText: 'Fee (${currencyOf(fromId)}, optional)',
                 ),
               ),
             ],
@@ -82,26 +88,34 @@ class TransactionsScreen extends StatelessWidget {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () async {
-                if (fromId == toId) return;
-                final parsedAmt = Money.parse(
-                  amountCtrl.text,
-                  fallbackCurrency: controller.primaryCurrency,
-                );
-                final parsedFee = Money.parse(
-                  feeCtrl.text,
-                  fallbackCurrency: controller.primaryCurrency,
-                );
-                if (parsedAmt == null || parsedAmt.amountMinor <= 0) return;
-                await controller.recordTransfer(
-                  fromAccountId: fromId,
-                  toAccountId: toId,
-                  amountMinor: parsedAmt.amountMinor,
-                  currency: parsedAmt.currency,
-                  feeMinor: parsedFee?.amountMinor ?? 0,
-                );
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
+              onPressed:
+                  fromId == toId || currencyOf(fromId) != currencyOf(toId)
+                  ? null
+                  : () async {
+                      final parsedAmt = Money.parse(
+                        amountCtrl.text,
+                        fallbackCurrency: currencyOf(fromId),
+                      );
+                      final parsedFee = Money.parse(
+                        feeCtrl.text,
+                        fallbackCurrency: currencyOf(fromId),
+                      );
+                      if (parsedAmt == null ||
+                          parsedAmt.amountMinor <= 0 ||
+                          parsedAmt.currency != currencyOf(fromId) ||
+                          (parsedFee != null &&
+                              parsedFee.currency != currencyOf(fromId))) {
+                        return;
+                      }
+                      await controller.recordTransfer(
+                        fromAccountId: fromId,
+                        toAccountId: toId,
+                        amountMinor: parsedAmt.amountMinor,
+                        currency: parsedAmt.currency,
+                        feeMinor: parsedFee?.amountMinor ?? 0,
+                      );
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
               child: const Text('Save transfer'),
             ),
           ],
@@ -198,6 +212,24 @@ class TransactionsScreen extends StatelessWidget {
     final amountCtrl = TextEditingController(
       text: (tx.amountMinor.abs() / 100).toStringAsFixed(2),
     );
+    final accountCurrency =
+        tx.accountCurrency ??
+        controller.accounts
+            .where(
+              (account) =>
+                  account.id == tx.accountId &&
+                  account.currency.toUpperCase() != tx.currency,
+            )
+            .firstOrNull
+            ?.currency
+            .toUpperCase();
+    final accountAmountCtrl = TextEditingController(
+      text: tx.accountAmountMinor == null
+          ? ''
+          : (tx.accountAmountMinor! / 100).toStringAsFixed(2),
+    );
+    var estimated = tx.accountAmountEstimated;
+    String? error;
     var category = tx.category;
     var type = tx.type;
 
@@ -206,6 +238,7 @@ class TransactionsScreen extends StatelessWidget {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
           title: const Text('Edit transaction'),
+          scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -216,6 +249,7 @@ class TransactionsScreen extends StatelessWidget {
               const SizedBox(height: 8),
               TextField(
                 controller: amountCtrl,
+                readOnly: accountCurrency != null,
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
@@ -224,6 +258,23 @@ class TransactionsScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 8),
+              if (accountCurrency != null)
+                TextField(
+                  controller: accountAmountCtrl,
+                  decoration: InputDecoration(
+                    labelText: estimated
+                        ? 'Estimated account amount ($accountCurrency)'
+                        : 'Account amount ($accountCurrency)',
+                    errorText: error,
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  onChanged: (_) => setModalState(() {
+                    estimated = false;
+                    error = null;
+                  }),
+                ),
               DropdownButtonFormField<TransactionType>(
                 initialValue: type,
                 decoration: const InputDecoration(labelText: 'Type'),
@@ -259,10 +310,28 @@ class TransactionsScreen extends StatelessWidget {
                   fallbackCurrency: tx.currency,
                 );
                 if (parsed == null) return;
+                final accountAmount = accountCurrency == null
+                    ? null
+                    : Money.parse(
+                        accountAmountCtrl.text,
+                        fallbackCurrency: accountCurrency,
+                      );
+                if (accountCurrency != null &&
+                    (accountAmount == null ||
+                        accountAmount.amountMinor <= 0 ||
+                        accountAmount.currency != accountCurrency)) {
+                  setModalState(
+                    () => error = 'Enter an amount in $accountCurrency.',
+                  );
+                  return;
+                }
                 await controller.saveTransaction(
                   tx.copyWith(
                     merchant: merchantCtrl.text.trim(),
                     amountMinor: parsed.amountMinor,
+                    accountAmountMinor: accountAmount?.amountMinor,
+                    accountCurrency: accountCurrency,
+                    accountAmountEstimated: estimated,
                     type: type,
                     category: category.trim().isEmpty
                         ? tx.category
@@ -277,6 +346,9 @@ class TransactionsScreen extends StatelessWidget {
         ),
       ),
     );
+    accountAmountCtrl.dispose();
+    amountCtrl.dispose();
+    merchantCtrl.dispose();
   }
 
   @override
@@ -407,6 +479,7 @@ class _TransactionRow extends StatelessWidget {
       title: Text(tx.merchant),
       subtitle: Text(
         '${tx.category} · $date'
+        '${tx.accountAmountMinor == null ? '' : '\n${tx.accountAmountEstimated ? 'Estimated account amount' : 'Account amount'} ${Money.format(tx.accountAmountMinor!, currency: tx.accountCurrency ?? tx.currency)}'}'
         '${attachedCount > 0 ? ' · $attachedCount ${attachedCount == 1 ? 'receipt' : 'receipts'}' : ''}',
       ),
       trailing: ConstrainedBox(

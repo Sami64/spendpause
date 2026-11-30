@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -148,6 +149,23 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
+                    "askPurchaseCoachLocalOnly" -> {
+                        val prompt = call.argument<String>("prompt")
+                        if (prompt.isNullOrBlank()) {
+                            result.error("INVALID_COACH_PROMPT", "A question is required.", null)
+                        } else {
+                            scope.launch {
+                                try {
+                                    result.success(aiAdapter.askPurchaseCoachLocalOnly(prompt))
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (error: Exception) {
+                                    result.error("LOCAL_COACH_ERROR", "The local model could not answer.", null)
+                                }
+                            }
+                        }
+                    }
+
                     "checkPurchaseHybrid" -> {
                         val merchantName = call.argument<String>("merchantName") ?: "Store"
                         val productTitle = call.argument<String>("productTitle") ?: "Purchase"
@@ -164,6 +182,8 @@ class MainActivity : FlutterActivity() {
                                     visibleSummaryText = visibleSummaryText,
                                     imagePath = imagePath,
                                     allowCloudFallback = allowCloudFallback,
+                                    cloudModelName = call.argument<String>("cloudModelName")
+                                        ?: SpendPauseAiAdapter.CLOUD_FALLBACK_MODEL,
                                 )
                                 result.success(data)
                             } catch (e: Throwable) {

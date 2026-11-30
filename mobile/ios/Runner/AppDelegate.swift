@@ -155,6 +155,14 @@ final class SpendPauseAiAdapter {
     return nil
   }
 
+  func askPurchaseCoachLocalOnly(_ prompt: String) async throws -> [String: String]? {
+    guard let response = try await runOnDevicePrompt(prompt),
+          response.modelVersion == Self.appleOnDeviceModelId else {
+      return nil
+    }
+    return ["text": response.content, "modelName": response.modelVersion]
+  }
+
   func interpretPrivateReceiptLocalOnly(
     rawText: String?,
     imagePath: String?,
@@ -163,7 +171,10 @@ final class SpendPauseAiAdapter {
     let receiptText = (rawText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     // The system language model processes text. Photo fallback requires consent
     // and is handled by the Flutter Firebase AI Logic gateway.
-    if imagePath?.isEmpty == false || receiptText.isEmpty {
+    if imagePath?.isEmpty == false {
+      return ["inferenceSource": "MANUAL", "localPhotoFailure": "unavailable"]
+    }
+    if receiptText.isEmpty {
       return ["inferenceSource": "MANUAL"]
     }
 
@@ -204,7 +215,8 @@ final class SpendPauseAiAdapter {
     currency: String,
     visibleSummaryText: String,
     imagePath: String?,
-    allowCloudFallback: Bool
+    allowCloudFallback: Bool,
+    cloudModelName: String
   ) async throws -> [String: Any] {
     var summary = visibleSummaryText.trimmingCharacters(in: .whitespacesAndNewlines)
     let hasImage = !(imagePath ?? "").isEmpty
@@ -229,7 +241,7 @@ final class SpendPauseAiAdapter {
     if #available(iOS 26.0, *) {
       let ai = FirebaseAI.firebaseAI(backend: .googleAI())
       let systemModel = FirebaseAI.SystemLanguageModel.default
-      let cloudModel = ai.geminiModel(name: Self.cloudFallbackModel)
+      let cloudModel = ai.geminiModel(name: cloudModelName)
 
       let session: GenerativeModelSession
       let usesHybrid = allowCloudFallback && !hasImage
@@ -454,6 +466,21 @@ final class SpendPauseAiAdapter {
           result(data)
         }
 
+      case "askPurchaseCoachLocalOnly":
+        guard let args = call.arguments as? [String: Any],
+              let prompt = args["prompt"] as? String, !prompt.isEmpty else {
+          result(FlutterError(code: "INVALID_COACH_PROMPT", message: "A question is required.", details: nil))
+          return
+        }
+        Task { @MainActor in
+          do {
+            let answer = try await self.aiAdapter.askPurchaseCoachLocalOnly(prompt)
+            result(answer)
+          } catch {
+            result(FlutterError(code: "LOCAL_COACH_ERROR", message: "The local model could not answer.", details: nil))
+          }
+        }
+
       case "checkPurchaseHybrid":
         let args = call.arguments as? [String: Any] ?? [:]
         Task { @MainActor in
@@ -464,7 +491,8 @@ final class SpendPauseAiAdapter {
               currency: (args["currency"] as? String) ?? "GHS",
               visibleSummaryText: (args["visibleSummaryText"] as? String) ?? "",
               imagePath: args["imagePath"] as? String,
-              allowCloudFallback: (args["allowCloudFallback"] as? Bool) ?? false
+              allowCloudFallback: (args["allowCloudFallback"] as? Bool) ?? false,
+              cloudModelName: (args["cloudModelName"] as? String) ?? SpendPauseAiAdapter.cloudFallbackModel
             )
             result(data)
           } catch {

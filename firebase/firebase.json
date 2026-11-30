@@ -8,5 +8,8 @@
       "anonymous": true,
       "emailPassword": true
     }
+  },
+  "remoteconfig": {
+    "template": "remoteconfig.template.json"
   }
 }

@@ -1,11 +1,14 @@
 import {
   analyzeCheckoutWithFirebaseAI,
+  ensureFirebaseRuntime,
   findCheaperOptionsWithSearch,
   getDeviceModelReadiness,
   prepareOnDeviceModel,
   verifyAppCheckToken,
 } from '../ai/hybridAiService';
+import { refreshCloudModels } from '../config/aiModelConfig';
 import { checkoutAiMode, checkoutModelLabel } from '../core/checkoutAiPresentation';
+import { estimateCheckoutImpact } from '../core/budgetEstimate';
 import { calculateBudgetImpact } from '../core/budgetMath';
 import { ONBOARDING_COMPLETE_KEY } from '../core/onboarding';
 import { formatMinorUnits, normalizeCurrencyCode, parseCurrencyAmountToMinor } from '../core/money';
@@ -267,6 +270,7 @@ async function renderLiveCheckoutCard(): Promise<void> {
     storeName.hidden = true;
     mode.hidden = true;
     enable.hidden = true;
+    byId('btn-check-now').classList.add('hidden');
     storeControls.classList.add('hidden');
     body.classList.add('hidden');
     source.classList.add('hidden');
@@ -301,10 +305,11 @@ async function renderLiveCheckoutCard(): Promise<void> {
   if (!hasResult || !live) return;
 
   const parsed = { ...live.parsed, currency: normalizeCurrencyCode(live.parsed.currency) };
-  const impact = parsed.amountMinor === null ? null : calculateBudgetImpact({
+  const impact = parsed.amountMinor === null || parsed.needsManualTotal ? null : await estimateCheckoutImpact({
     summary, purchaseAmountMinor: parsed.amountMinor,
     purchaseCurrency: parsed.currency, suggestedCategory: parsed.suggestedCategory,
   });
+  if (refresh !== checkoutRefresh) return;
   source.textContent = parsed.sourceLabel;
   const items = live.items ?? [];
   const signature = JSON.stringify([tab?.id, live.url, parsed, summary, items]);
@@ -323,13 +328,14 @@ async function renderLiveCheckoutCard(): Promise<void> {
     ${needsSearchProduct(parsed.productTitle) ? '' : `<p><strong>${escapeHtml(parsed.productTitle)}</strong></p>`}
     ${needsTotal ? `
       <form id="live-total-form" class="field-group" aria-label="Enter checkout total">
-        <label for="live-total">Checkout total</label>
-        <input id="live-total" name="total" inputmode="decimal" type="text" required />
-        <button type="submit" class="btn primary">Check total</button>
+        <label for="live-total">Confirm checkout total</label>
+        <input id="live-total" name="total" inputmode="decimal" type="text" value="${escapeHtml(total)}" required />
+        <button type="submit" class="btn primary">Confirm total</button>
       </form>` : `
       <div>
         <p class="metric-label">Checkout total</p>
         <p class="big-amount checkout-amount">${escapeHtml(total)}</p>
+        ${impact?.conversionEstimated ? `<p class="muted">Estimated in ${escapeHtml(impact.currency)} · ${escapeHtml(formatMinorUnits(impact.purchaseAmountMinor, impact.currency))}</p>` : ''}
         ${remainingBalance ? `<p class="muted">Balance after purchase <strong class="${(remaining ?? 0) < 0 ? 'danger' : ''}">${escapeHtml(remainingBalance)}</strong></p>` : ''}
       </div>`}
     ${!needsTotal && category ? `<p class="${category.overLimitByMinor > 0 ? 'inline-note danger' : 'muted'}">
@@ -830,17 +836,22 @@ async function runFixtureCheck(
   `;
 }
 
-async function triggerActiveTabCheck(): Promise<void> {
+async function triggerActiveTabCheck(manual = false): Promise<boolean> {
   const tab = await getActiveTab();
-  if (!tab?.id || !tab.url) return;
-  await chrome.runtime.sendMessage({
+  if (!tab?.id || !tab.url) return false;
+  const response = await chrome.runtime.sendMessage({
     type: 'INJECT_ACTIVE_TAB',
     tabId: tab.id,
     url: tab.url,
+    manual,
   });
+  return response?.ok === true;
 }
 
 async function init(): Promise<void> {
+  void Promise.resolve()
+    .then(() => refreshCloudModels(ensureFirebaseRuntime().app))
+    .catch((error) => console.warn('SpendPause could not initialize model configuration.', error));
   byId('btn-settings').addEventListener('click', () => setView('settings'));
   byId('btn-overview').addEventListener('click', () => setView('overview'));
   const settings = await chrome.storage.local.get([APPEARANCE_KEY, ONBOARDING_COMPLETE_KEY]);
@@ -911,9 +922,21 @@ async function init(): Promise<void> {
     focusPriceSearch('price-search-item-0');
   });
 
-  byId('btn-check-now').addEventListener('click', async () => {
-    await triggerActiveTabCheck();
-    await renderLiveCheckoutCard();
+  const checkPage = byId<HTMLButtonElement>('btn-check-now');
+  checkPage.addEventListener('click', async () => {
+    checkPage.disabled = true;
+    checkPage.textContent = 'Checking…';
+    try {
+      if (!await triggerActiveTabCheck(true)) throw new Error('Page access unavailable');
+      await renderLiveCheckoutCard();
+    } catch {
+      const label = byId('active-store-label');
+      label.textContent = 'Couldn’t check this page. Check store permissions and try again.';
+      label.hidden = false;
+    } finally {
+      checkPage.disabled = false;
+      checkPage.textContent = 'Check this page';
+    }
   });
 
   byId('btn-disable-store').addEventListener('click', async () => {

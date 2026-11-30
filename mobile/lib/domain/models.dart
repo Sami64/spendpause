@@ -4,7 +4,7 @@ enum AccountType { bank, momo, cash }
 
 enum TransactionType { expense, income, refund, transfer, billPayment, adjustment }
 
-enum InferenceSource { onDevice, inCloud, manual, onlineSearch, photoOcr }
+enum InferenceSource { onDevice, inCloud, manual, onlineSearch, photoOcr, cloudAi }
 
 enum BudgetPeriod { weekly, monthly }
 
@@ -18,6 +18,7 @@ extension InferenceSourceWire on InferenceSource {
   String get wireValue => switch (this) {
         InferenceSource.onDevice => 'ON_DEVICE',
         InferenceSource.inCloud => 'IN_CLOUD',
+        InferenceSource.cloudAi => 'CLOUD_AI',
         InferenceSource.manual => 'MANUAL',
         InferenceSource.onlineSearch => 'ONLINE_SEARCH',
         InferenceSource.photoOcr => 'PHOTO_OCR',
@@ -28,12 +29,14 @@ extension InferenceSourceWire on InferenceSource {
         InferenceSource.manual => 'Entered manually',
         InferenceSource.photoOcr => 'Read from photo',
         InferenceSource.inCloud => 'Cloud fallback',
+        InferenceSource.cloudAi => 'Cloud AI',
         InferenceSource.onlineSearch => 'Online search',
       };
 
   String get purchaseCheckBadgeLabel => switch (this) {
         InferenceSource.onDevice => 'On-device AI',
         InferenceSource.inCloud => 'Cloud fallback',
+        InferenceSource.cloudAi => 'Cloud AI',
         InferenceSource.manual => 'Entered manually',
         InferenceSource.photoOcr => 'Read from photo',
         InferenceSource.onlineSearch => 'Online search',
@@ -42,6 +45,7 @@ extension InferenceSourceWire on InferenceSource {
   static InferenceSource fromWire(String? raw) => switch (raw?.toUpperCase()) {
         'ON_DEVICE' => InferenceSource.onDevice,
         'IN_CLOUD' => InferenceSource.inCloud,
+        'CLOUD_AI' => InferenceSource.cloudAi,
         'ONLINE_SEARCH' => InferenceSource.onlineSearch,
         'PHOTO_OCR' => InferenceSource.photoOcr,
         _ => InferenceSource.manual,
@@ -113,6 +117,9 @@ class TransactionRecord {
     required this.category,
     required this.occurredAt,
     this.accountId,
+    this.accountAmountMinor,
+    this.accountCurrency,
+    this.accountAmountEstimated = false,
     this.toAccountId,
     this.feeMinor = 0,
     this.obligationId,
@@ -131,6 +138,9 @@ class TransactionRecord {
   final String category;
   final DateTime occurredAt;
   final String? accountId;
+  final int? accountAmountMinor;
+  final String? accountCurrency;
+  final bool accountAmountEstimated;
   final String? toAccountId;
   final int feeMinor;
   final String? obligationId;
@@ -140,6 +150,12 @@ class TransactionRecord {
   final List<String> attachedReceiptHashes;
   final String? note;
 
+  int? amountInCurrency(String code) {
+    final target = code.toUpperCase();
+    if (currency.toUpperCase() == target) return amountMinor;
+    return accountCurrency?.toUpperCase() == target ? accountAmountMinor : null;
+  }
+
   TransactionRecord copyWith({
     TransactionType? type,
     int? amountMinor,
@@ -148,6 +164,9 @@ class TransactionRecord {
     String? category,
     DateTime? occurredAt,
     String? accountId,
+    int? accountAmountMinor,
+    String? accountCurrency,
+    bool? accountAmountEstimated,
     String? toAccountId,
     int? feeMinor,
     String? obligationId,
@@ -166,6 +185,9 @@ class TransactionRecord {
       category: category ?? this.category,
       occurredAt: occurredAt ?? this.occurredAt,
       accountId: accountId ?? this.accountId,
+      accountAmountMinor: accountAmountMinor ?? this.accountAmountMinor,
+      accountCurrency: accountCurrency ?? this.accountCurrency,
+      accountAmountEstimated: accountAmountEstimated ?? this.accountAmountEstimated,
       toAccountId: toAccountId ?? this.toAccountId,
       feeMinor: feeMinor ?? this.feeMinor,
       obligationId: obligationId ?? this.obligationId,

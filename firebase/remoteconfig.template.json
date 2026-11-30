@@ -1,0 +1,24 @@
+{
+  "parameters": {
+    "ai_checkout_model": {
+      "defaultValue": { "value": "gemini-3.5-flash-lite" },
+      "description": "Cloud fallback for purchase checks on mobile and Chrome.",
+      "valueType": "STRING"
+    },
+    "ai_receipt_model": {
+      "defaultValue": { "value": "gemini-3.5-flash-lite" },
+      "description": "Cloud receipt and checkout photo interpretation on mobile.",
+      "valueType": "STRING"
+    },
+    "ai_search_model": {
+      "defaultValue": { "value": "gemini-3.5-flash-lite" },
+      "description": "Google Search-grounded lower-price lookup on mobile and Chrome.",
+      "valueType": "STRING"
+    },
+    "ai_coach_model": {
+      "defaultValue": { "value": "gemini-3.5-flash-lite" },
+      "description": "Mobile purchase coach. Requires function calling and streaming.",
+      "valueType": "STRING"
+    }
+  }
+}

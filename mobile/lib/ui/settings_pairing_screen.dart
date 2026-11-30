@@ -1,3 +1,4 @@
+import 'base_currency_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/spendpause_controller.dart';
@@ -77,6 +78,18 @@ class _SettingsPairingScreenState extends State<SettingsPairingScreen> {
           SpendGroup(
             children: [
               SpendAppearancePicker(controller: controller),
+              SpendActionRow(
+                'Base currency',
+                Icons.currency_exchange,
+                detail: controller.primaryCurrency,
+                onTap: () async {
+                  final currency = await showBaseCurrencyPicker(
+                    context, controller.primaryCurrency,
+                  );
+                  if (currency == null) return;
+                  await controller.setPrimaryCurrency(currency);
+                },
+              ),
               SpendActionRow(
                 'On-device AI',
                 Icons.memory_rounded,

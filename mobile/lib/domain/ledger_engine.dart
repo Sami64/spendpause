@@ -53,6 +53,11 @@ class PeriodReviewSummary {
 }
 
 class LedgerEngine {
+  static int? _reportedAmount(TransactionRecord tx, String currency) {
+    final code = (tx.accountCurrency ?? tx.currency).toUpperCase();
+    return code == currency.toUpperCase() ? tx.accountAmountMinor ?? tx.amountMinor : null;
+  }
+
   static String monthKey(DateTime dt) =>
       '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}';
 
@@ -84,21 +89,26 @@ class LedgerEngine {
       for (final acc in accounts) acc.id: acc.openingBalanceMinor,
     };
 
+    final accountCurrencies = {
+      for (final account in accounts) account.id: account.currency.toUpperCase(),
+    };
     for (final tx in transactions) {
       if (upToExclusive != null && !tx.occurredAt.isBefore(upToExclusive)) {
         continue;
       }
+      final accountCurrency = accountCurrencies[tx.accountId];
+      final debit = accountCurrency == null ? null : tx.amountInCurrency(accountCurrency);
       switch (tx.type) {
         case TransactionType.expense:
         case TransactionType.billPayment:
-          if (tx.accountId != null && balances.containsKey(tx.accountId)) {
-            balances[tx.accountId!] = balances[tx.accountId!]! - tx.amountMinor;
+          if (debit != null && balances.containsKey(tx.accountId)) {
+            balances[tx.accountId!] = balances[tx.accountId!]! - debit;
           }
           break;
         case TransactionType.income:
         case TransactionType.refund:
-          if (tx.accountId != null && balances.containsKey(tx.accountId)) {
-            balances[tx.accountId!] = balances[tx.accountId!]! + tx.amountMinor;
+          if (debit != null && balances.containsKey(tx.accountId)) {
+            balances[tx.accountId!] = balances[tx.accountId!]! + debit;
           }
           break;
         case TransactionType.transfer:
@@ -147,8 +157,8 @@ class LedgerEngine {
     for (final tx in transactions) {
       if (tx.type == TransactionType.expense ||
           tx.type == TransactionType.billPayment) {
-        final code = tx.currency.toUpperCase();
-        totals[code] = (totals[code] ?? 0) + tx.amountMinor;
+        final code = (tx.accountCurrency ?? tx.currency).toUpperCase();
+        totals[code] = (totals[code] ?? 0) + (tx.accountAmountMinor ?? tx.amountMinor);
       } else if (tx.type == TransactionType.transfer && tx.feeMinor > 0) {
         final code = tx.currency.toUpperCase();
         totals[code] = (totals[code] ?? 0) + tx.feeMinor;
@@ -193,14 +203,15 @@ class LedgerEngine {
 
       var spent = 0;
       for (final tx in transactions) {
+        final amount = _reportedAmount(tx, limit.currency);
         if ((tx.type == TransactionType.expense ||
                 tx.type == TransactionType.billPayment) &&
-            tx.currency.toUpperCase() == limit.currency.toUpperCase() &&
+            amount != null &&
             tx.category.trim().toLowerCase() ==
                 limit.category.trim().toLowerCase() &&
             !tx.occurredAt.isBefore(start) &&
             tx.occurredAt.isBefore(end)) {
-          spent += tx.amountMinor;
+          spent += amount;
         }
       }
 
@@ -295,7 +306,8 @@ class LedgerEngine {
     final categoryTotals = <String, int>{};
 
     for (final tx in transactions) {
-      if (tx.currency.toUpperCase() != code) continue;
+      final amount = _reportedAmount(tx, code);
+      if (amount == null) continue;
       if (tx.occurredAt.isBefore(start) || !tx.occurredAt.isBefore(end)) {
         continue;
       }
@@ -303,17 +315,17 @@ class LedgerEngine {
       switch (tx.type) {
         case TransactionType.income:
         case TransactionType.refund:
-          inflows += tx.amountMinor;
+          inflows += amount;
           break;
         case TransactionType.expense:
-          ordinaryExpenses += tx.amountMinor;
+          ordinaryExpenses += amount;
           categoryTotals[tx.category] =
-              (categoryTotals[tx.category] ?? 0) + tx.amountMinor;
+              (categoryTotals[tx.category] ?? 0) + amount;
           break;
         case TransactionType.billPayment:
-          billsPaid += tx.amountMinor;
+          billsPaid += amount;
           categoryTotals[tx.category] =
-              (categoryTotals[tx.category] ?? 0) + tx.amountMinor;
+              (categoryTotals[tx.category] ?? 0) + amount;
           break;
         case TransactionType.transfer:
           if (tx.feeMinor > 0) {
@@ -323,10 +335,10 @@ class LedgerEngine {
           }
           break;
         case TransactionType.adjustment:
-          if (tx.amountMinor >= 0) {
-            inflows += tx.amountMinor;
+          if (amount >= 0) {
+            inflows += amount;
           } else {
-            ordinaryExpenses += tx.amountMinor.abs();
+            ordinaryExpenses += amount.abs();
           }
           break;
       }
@@ -340,12 +352,13 @@ class LedgerEngine {
     var prevCount = 0;
     var prevExpenses = 0;
     for (final tx in transactions) {
-      if (tx.currency.toUpperCase() != code) continue;
+      final amount = _reportedAmount(tx, code);
+      if (amount == null) continue;
       if (!tx.occurredAt.isBefore(prevStart) && tx.occurredAt.isBefore(start)) {
         if (tx.type == TransactionType.expense ||
             tx.type == TransactionType.billPayment) {
           prevCount += 1;
-          prevExpenses += tx.amountMinor;
+          prevExpenses += amount;
         }
       }
     }

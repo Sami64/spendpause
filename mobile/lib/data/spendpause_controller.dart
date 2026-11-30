@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../domain/ledger_engine.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
+import 'exchange_rates.dart';
 import 'firebase_sync_service.dart';
 import 'local_database.dart';
 import 'native_ai_bridge.dart';
@@ -14,17 +15,20 @@ class SpendPauseController extends ChangeNotifier {
     required this.ai,
     required this.sync,
     SpendPauseNotificationGateway? notifications,
-  }) : notifications = notifications ?? MethodChannelNotificationGateway();
+    ExchangeRates? exchangeRates,
+  }) : notifications = notifications ?? MethodChannelNotificationGateway(),
+       exchangeRates = exchangeRates ?? ExchangeRates();
 
   final SpendPauseLocalDatabase db;
   final SpendPauseAiGateway ai;
   final SpendPauseSyncGateway sync;
   final SpendPauseNotificationGateway notifications;
+  final ExchangeRates exchangeRates;
 
   SpendAppearance appearance = SpendAppearance.system;
   bool onboardingComplete = false;
   bool sharingEnabled = false;
-  bool cloudFallbackOptIn = true;
+  bool cloudFallbackOptIn = false;
   bool notificationsOptIn = false;
   bool emailImportConnected = false;
   String? connectedEmailAddress;
@@ -49,7 +53,7 @@ class SpendPauseController extends ChangeNotifier {
     };
     onboardingComplete = (await db.getSetting('onboarding_complete')) == 'true';
     sharingEnabled = (await db.getSetting('sharing_enabled')) == 'true';
-    cloudFallbackOptIn = (await db.getSetting('cloud_fallback_opt_in')) != 'false';
+    cloudFallbackOptIn = (await db.getSetting('cloud_fallback_opt_in')) == 'true';
     notificationsOptIn = (await db.getSetting('notifications_opt_in')) == 'true';
     emailImportConnected = (await db.getSetting('email_import_connected')) == 'true';
     connectedEmailAddress = await db.getSetting('connected_email_address');
@@ -176,7 +180,32 @@ class SpendPauseController extends ChangeNotifier {
 
   // --- Confirmed Transactions & Transfers (Checkpoint 1) ---
 
+  void _requireAccountDebit(TransactionRecord tx) {
+    final account = accounts.where((item) => item.id == tx.accountId).firstOrNull;
+    if (account == null || account.currency.toUpperCase() == tx.currency.toUpperCase()) return;
+    if (tx.accountCurrency?.toUpperCase() != account.currency.toUpperCase() ||
+        (tx.accountAmountMinor ?? 0) <= 0) {
+      throw StateError('Enter the amount in the selected account currency.');
+    }
+  }
+
+  Future<TransactionRecord> _estimateAccountPosting(TransactionRecord tx) async {
+    final account = accounts.where((item) => item.id == tx.accountId).firstOrNull;
+    if (account == null || account.currency.toUpperCase() == tx.currency.toUpperCase()) return tx;
+    final rate = await exchangeRates.rate(tx.currency, account.currency);
+    final converted = rate == null ? null : tx.amountMinor * rate;
+    if (converted == null || !converted.isFinite || converted.round() <= 0) {
+      throw StateError('No exchange rate available for this account. Try again or log the exact charge.');
+    }
+    return tx.copyWith(
+      accountCurrency: account.currency.toUpperCase(),
+      accountAmountMinor: converted.round(),
+      accountAmountEstimated: true,
+    );
+  }
+
   Future<void> saveTransaction(TransactionRecord tx) async {
+    _requireAccountDebit(tx);
     await db.upsertTransaction(tx);
     await load();
     await evaluateAndScheduleNotifications();
@@ -191,6 +220,13 @@ class SpendPauseController extends ChangeNotifier {
     int feeMinor = 0,
     DateTime? occurredAt,
   }) async {
+    final from = accounts.where((item) => item.id == fromAccountId).firstOrNull;
+    final to = accounts.where((item) => item.id == toAccountId).firstOrNull;
+    final code = currency.toUpperCase();
+    if (from == null || to == null || from.id == to.id ||
+        from.currency.toUpperCase() != code || to.currency.toUpperCase() != code) {
+      throw StateError('Choose two accounts with the same currency for a transfer.');
+    }
     await db.upsertTransaction(
       TransactionRecord(
         id: 'trf_${DateTime.now().microsecondsSinceEpoch}',
@@ -248,6 +284,9 @@ class SpendPauseController extends ChangeNotifier {
   Future<TransactionRecord?> confirmReceiptDraft({
     required ReceiptDraft draft,
     String? selectedAccountId,
+    int? accountAmountMinor,
+    String? accountCurrency,
+    bool accountAmountEstimated = false,
     TransactionType type = TransactionType.expense,
   }) async {
     final tx = TransactionRecord(
@@ -259,6 +298,9 @@ class SpendPauseController extends ChangeNotifier {
       category: draft.suggestedCategory,
       occurredAt: draft.occurredAt,
       accountId: selectedAccountId ?? draft.accountId,
+      accountAmountMinor: accountAmountMinor,
+      accountCurrency: accountCurrency,
+      accountAmountEstimated: accountAmountEstimated,
       inferenceSource: draft.inferenceSource,
       modelName: draft.modelName,
       sourceHash: draft.sourceHash,
@@ -266,6 +308,7 @@ class SpendPauseController extends ChangeNotifier {
       note: draft.itemSummary.isEmpty ? null : draft.itemSummary,
     );
 
+    _requireAccountDebit(tx);
     final confirmed = await db.confirmDraftAtomically(
       draft: draft.copyWith(accountId: selectedAccountId ?? draft.accountId),
       transaction: tx,
@@ -301,6 +344,7 @@ class SpendPauseController extends ChangeNotifier {
     String? currency,
     int? totalMinor,
     String? imagePath,
+    bool retryPhotoInCloud = false,
   }) {
     return ai.checkPurchase(
       merchantName: merchantName,
@@ -310,6 +354,7 @@ class SpendPauseController extends ChangeNotifier {
       currency: currency ?? primaryCurrency,
       totalMinor: totalMinor,
       imagePath: imagePath,
+      retryPhotoInCloud: retryPhotoInCloud,
     );
   }
 
@@ -364,10 +409,12 @@ class SpendPauseController extends ChangeNotifier {
       status: status,
       updatedAt: DateTime.now(),
     );
-    await db.upsertPausedItem(updated);
-
+    TransactionRecord? payment;
     if (status == PausedItemStatus.bought) {
-      await db.upsertTransaction(
+      final accountId = paidAccountId ??
+          accounts.where((account) => account.currency == item.currency).firstOrNull?.id ??
+          accounts.firstOrNull?.id;
+      payment = await _estimateAccountPosting(
         TransactionRecord(
           id: 'bought_${item.id}',
           type: TransactionType.expense,
@@ -376,13 +423,14 @@ class SpendPauseController extends ChangeNotifier {
           merchant: item.merchant,
           category: item.category,
           occurredAt: DateTime.now(),
-          accountId: paidAccountId ?? (accounts.isNotEmpty ? accounts.first.id : null),
+          accountId: accountId,
           inferenceSource: item.inferenceSource,
           modelName: item.modelName,
           note: 'Confirmed from paused item: ${item.title}',
         ),
       );
     }
+    await db.upsertPausedItem(updated, payment: payment);
 
     await load();
     await evaluateAndScheduleNotifications();
@@ -435,7 +483,8 @@ class SpendPauseController extends ChangeNotifier {
       obligationId: bill.id,
       inferenceSource: InferenceSource.manual,
     );
-    await db.markObligationPaidAtomically(bill: bill, paymentTx: tx);
+    final payment = await _estimateAccountPosting(tx);
+    await db.markObligationPaidAtomically(bill: bill, paymentTx: payment);
     await load();
     await evaluateAndScheduleNotifications();
     await maybeSyncBudgetSummary();
@@ -460,6 +509,16 @@ class SpendPauseController extends ChangeNotifier {
     cloudFallbackOptIn = value;
     await db.setSetting('cloud_fallback_opt_in', value.toString());
     notifyListeners();
+  }
+
+  Future<void> setPrimaryCurrency(String value) async {
+    final currency = value.trim().toUpperCase();
+    if (!RegExp(r'^[A-Z]{3}$').hasMatch(currency)) {
+      throw ArgumentError.value(value, 'currency', 'Enter a three-letter currency code');
+    }
+    await db.setSetting('primary_currency', currency);
+    await load();
+    await maybeSyncBudgetSummary(force: true);
   }
 
   Future<void> setAppearance(SpendAppearance value) async {

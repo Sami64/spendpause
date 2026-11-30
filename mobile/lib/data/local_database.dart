@@ -20,7 +20,14 @@ class SpendPauseLocalDatabase {
     final db = await dbFactory.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 1,
+        version: 2,
+        onUpgrade: (db, oldVersion, _) async {
+          if (oldVersion < 2) {
+            await db.execute('ALTER TABLE transactions ADD COLUMN account_amount_minor INTEGER');
+            await db.execute('ALTER TABLE transactions ADD COLUMN account_currency TEXT');
+            await db.execute('ALTER TABLE transactions ADD COLUMN account_amount_estimated INTEGER NOT NULL DEFAULT 0');
+          }
+        },
         onCreate: (db, version) async {
           await db.execute('''
             CREATE TABLE accounts (
@@ -43,6 +50,9 @@ class SpendPauseLocalDatabase {
               category TEXT NOT NULL,
               occurred_at TEXT NOT NULL,
               account_id TEXT,
+              account_amount_minor INTEGER,
+              account_currency TEXT,
+              account_amount_estimated INTEGER NOT NULL DEFAULT 0,
               to_account_id TEXT,
               fee_minor INTEGER NOT NULL DEFAULT 0,
               obligation_id TEXT,
@@ -369,12 +379,21 @@ class SpendPauseLocalDatabase {
     return rows.map(_pausedFromMap).toList();
   }
 
-  Future<void> upsertPausedItem(PausedPurchase item) async {
-    await _db.insert(
-      'paused_items',
-      _pausedToMap(item),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+  Future<void> upsertPausedItem(PausedPurchase item, {TransactionRecord? payment}) async {
+    await _db.transaction((txn) async {
+      await txn.insert(
+        'paused_items',
+        _pausedToMap(item),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      if (payment != null) {
+        await txn.insert(
+          'transactions',
+          _txToMap(payment),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    });
   }
 
   // --- Mappers ---
@@ -388,6 +407,9 @@ class SpendPauseLocalDatabase {
         'category': tx.category,
         'occurred_at': tx.occurredAt.toIso8601String(),
         'account_id': tx.accountId,
+        'account_amount_minor': tx.accountAmountMinor,
+        'account_currency': tx.accountCurrency,
+        'account_amount_estimated': tx.accountAmountEstimated ? 1 : 0,
         'to_account_id': tx.toAccountId,
         'fee_minor': tx.feeMinor,
         'obligation_id': tx.obligationId,
@@ -413,6 +435,9 @@ class SpendPauseLocalDatabase {
       category: m['category']! as String,
       occurredAt: DateTime.parse(m['occurred_at']! as String),
       accountId: m['account_id'] as String?,
+      accountAmountMinor: m['account_amount_minor'] as int?,
+      accountCurrency: m['account_currency'] as String?,
+      accountAmountEstimated: m['account_amount_estimated'] == 1,
       toAccountId: m['to_account_id'] as String?,
       feeMinor: (m['fee_minor'] as int?) ?? 0,
       obligationId: m['obligation_id'] as String?,

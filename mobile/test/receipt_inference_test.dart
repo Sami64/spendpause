@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:spendpause_mobile/data/native_ai_bridge.dart';
+import 'package:spendpause_mobile/domain/models.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -78,6 +79,27 @@ Ref: TXN-882104
       expect(local.currency, 'USD');
       expect(local.inferenceLabel, 'On-device AI · Gemini Nano 4 Preview');
 
+      calls.clear();
+      final checkout = await gateway.checkPurchase(
+        merchantName: 'Store',
+        productTitle: 'Purchase check',
+        visibleSummaryText: '',
+        allowCloudFallback: true,
+        imagePath: '/tmp/receipt.png',
+      );
+      expect(calls, ['local']);
+      expect(checkout.productTitle, 'X Premium');
+      expect(checkout.amountMinor, 500);
+
+      final search = await gateway.findCheaperOptions(
+        productTitle: 'Kumasi 03220',
+        currency: 'USD',
+        currentAmountMinor: 500,
+      );
+      expect(search.summaryText, isEmpty);
+      expect(search.errorMessage, contains('Enter the item name'));
+      expect(calls, ['local']);
+
       localFields = {
         'inferenceSource': 'MANUAL',
         'extractedText': r'X Premium $5.00',
@@ -119,6 +141,39 @@ Ref: TXN-882104
       expect(
         unsupported.errorMessage,
         'On-device AI isn’t available on this phone.',
+      );
+
+      calls.clear();
+      final checkoutLocalOnly = await gateway.checkPurchase(
+        merchantName: 'Store',
+        productTitle: 'Purchase check',
+        visibleSummaryText: '',
+        allowCloudFallback: true,
+        imagePath: '/tmp/receipt.png',
+      );
+      expect(calls, ['local']);
+      expect(checkoutLocalOnly.needsManualTotal, isTrue);
+
+      calls.clear();
+      final checkoutCloudRetry = await gateway.checkPurchase(
+        merchantName: 'Store',
+        productTitle: 'Purchase check',
+        visibleSummaryText: '',
+        allowCloudFallback: false,
+        imagePath: '/tmp/receipt.png',
+        retryPhotoInCloud: true,
+      );
+      expect(calls, ['cloud']);
+      expect(checkoutCloudRetry.productTitle, 'X Premium');
+      expect(checkoutCloudRetry.amountMinor, 500);
+      expect(checkoutCloudRetry.currency, 'USD');
+      expect(
+        checkoutCloudRetry.inferenceSource.purchaseCheckBadgeLabel,
+        'Cloud fallback',
+      );
+      expect(
+        checkoutCloudRetry.modelName,
+        NativeSpendPauseAiGateway.cloudModelName,
       );
 
       calls.clear();

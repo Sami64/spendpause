@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:firebase_ai/firebase_ai.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 
 import '../domain/models.dart';
 import '../domain/receipt_text_validation.dart';
 import '../domain/sanitizer.dart';
+import 'ai_model_config.dart';
+import 'grounded_price_search.dart';
 import 'receipt_cloud_inference.dart';
 
 enum LocalModelStatus { ready, downloadable, downloading, unavailable, systemManaged, unknown }
@@ -46,9 +48,8 @@ abstract class SpendPauseAiGateway {
     bool retryPhotoInCloud = false,
   });
 
-  /// Hybrid purchase check: prefers on-device inference; allows cloud fallback
-  /// ONLY when [allowCloudFallback] is true AND no raw image is sent to cloud
-  /// (only the allowlisted sanitized purchase description).
+  /// Checks sanitized text using the configured fallback preference. A photo
+  /// goes to the cloud only on an explicitly confirmed [retryPhotoInCloud].
   Future<PurchaseCheckResult> checkPurchase({
     required String merchantName,
     required String productTitle,
@@ -57,6 +58,7 @@ abstract class SpendPauseAiGateway {
     String currency = 'GHS',
     int? totalMinor,
     String? imagePath,
+    bool retryPhotoInCloud = false,
   });
 
   /// Separate Firebase cloud Gemini request with Google Search grounding.
@@ -84,7 +86,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
   final Future<Map<String, dynamic>?> Function(String, String, String)
       receiptCloudInference;
 
-  static const String cloudModelName = 'gemini-3.5-flash-lite';
+  static const String cloudModelName = AiModelConfig.defaultModel;
 
   static String computeSourceHash(String raw) {
     final normalized = raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
@@ -176,13 +178,16 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
         fields?['isReceipt'] != false &&
         ((fields?['amountMinor'] as num?)?.toInt() ?? 0) <= 0) {
       try {
+        final receiptModel = AiModelConfig.model(AiModelConfig.receiptKey);
         final cloud = await receiptCloudInference(
-          imagePath, fallbackCurrency, cloudModelName,
+          imagePath, fallbackCurrency, receiptModel,
         );
         if (cloud != null) {
           fields = cloud;
-          source = InferenceSource.inCloud;
-          modelName = cloudModelName;
+          source = defaultTargetPlatform == TargetPlatform.iOS
+              ? InferenceSource.cloudAi
+              : InferenceSource.inCloud;
+          modelName = receiptModel;
         } else {
           cloudFailed = true;
         }
@@ -219,7 +224,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
       errorMessage = switch ((source, cloudFailed, localPhotoFailure)) {
         (_, true, _) =>
           'Cloud AI couldn’t process this photo. You can enter the details manually.',
-        (InferenceSource.inCloud, _, _) =>
+        (InferenceSource.inCloud || InferenceSource.cloudAi, _, _) =>
           'Cloud AI couldn’t identify the total. Enter the amount manually.',
         (_, _, 'unavailable') =>
           'On-device AI isn’t available on this phone.',
@@ -263,7 +268,31 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
     String currency = 'GHS',
     int? totalMinor,
     String? imagePath,
+    bool retryPhotoInCloud = false,
   }) async {
+    if (imagePath != null && imagePath.isNotEmpty) {
+      final draft = await interpretPrivateReceipt(
+        sourceChannel: 'checkout',
+        imagePath: imagePath,
+        fallbackCurrency: currency,
+        allowPhotoCloudFallback: retryPhotoInCloud,
+        retryPhotoInCloud: retryPhotoInCloud,
+      );
+      final amount = draft.amountMinor > 0 ? draft.amountMinor : totalMinor;
+      return PurchaseCheckResult(
+        productTitle: draft.merchant,
+        merchantName: merchantName,
+        amountMinor: amount,
+        currency: draft.currency,
+        suggestedCategory: draft.suggestedCategory,
+        inferenceSource: draft.inferenceSource,
+        modelName: draft.modelName,
+        confidence: draft.confidence,
+        needsManualTotal: amount == null,
+        errorMessage: draft.errorMessage,
+      );
+    }
+
     final sanitized = PurchaseSanitizer.sanitize(
       merchantName: merchantName,
       productTitle: productTitle,
@@ -272,16 +301,16 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
       totalMinor: totalMinor,
     );
 
-    // Private images are NEVER sent to cloud; force local-only if an imagePath is provided.
-    final effectiveAllowCloud = allowCloudFallback && (imagePath == null || imagePath.isEmpty);
+    final effectiveAllowCloud = allowCloudFallback;
+    final checkoutModel = AiModelConfig.model(AiModelConfig.checkoutKey);
 
     try {
       final nativeRes = await _channel.invokeMapMethod<String, dynamic>(
         'checkPurchaseHybrid',
         {
           ...sanitized.toAllowlistedMap(),
-          'imagePath': imagePath,
           'allowCloudFallback': effectiveAllowCloud,
+          'cloudModelName': checkoutModel,
         },
       );
 
@@ -318,20 +347,6 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
         final category = (rawCat != null && rawCat.isNotEmpty && rawCat != 'Other')
             ? rawCat
             : _guessCategory('$productTitle $summaryForFallback');
-        final hasImage = imagePath != null && imagePath.isNotEmpty;
-        String? errorMessage;
-        if (hasImage && (extractedText == null || extractedText.isEmpty)) {
-          errorMessage =
-              'No readable text found in this image. Please upload a clear checkout screenshot or enter the total manually.';
-        } else if (hasImage &&
-            amount == null &&
-            !looksLikeReceiptOrTransaction(extractedText ?? '')) {
-          errorMessage =
-              'This image does not look like a checkout screen or price tag. Enter the product and total manually.';
-        } else if (hasImage && amount == null) {
-          errorMessage =
-              'Could not detect a price from this screenshot. Enter the exact total above to preview budget impact.';
-        }
         return PurchaseCheckResult(
           productTitle: productTitle,
           merchantName: (nativeRes['merchantName'] as String?) ?? sanitized.merchantName,
@@ -344,7 +359,6 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
           confidence: (nativeRes['confidence'] as num?)?.toDouble() ?? 0.85,
           needsManualTotal: amount == null,
           extractedText: extractedText,
-          errorMessage: errorMessage,
         );
       }
     } catch (_) {
@@ -356,7 +370,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
       try {
         final ai = FirebaseAI.googleAI();
         final model = ai.generativeModel(
-          model: cloudModelName,
+          model: checkoutModel,
           generationConfig: GenerationConfig(
             temperature: 0.1,
             maxOutputTokens: 256,
@@ -381,7 +395,7 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
             currency: ((decoded['currency'] as String?) ?? sanitized.currency).toUpperCase(),
             suggestedCategory: (decoded['suggestedCategory'] as String?) ?? 'Shopping',
             inferenceSource: InferenceSource.inCloud,
-            modelName: cloudModelName,
+            modelName: checkoutModel,
             fallbackReason: 'The on-device check could not be completed.',
             confidence: (decoded['confidence'] as num?)?.toDouble() ?? 0.85,
             needsManualTotal: parsedAmount == null,
@@ -426,94 +440,13 @@ class NativeSpendPauseAiGateway implements SpendPauseAiGateway {
     required String productTitle,
     required String currency,
     required int currentAmountMinor,
-  }) async {
-    final safeTitle = productTitle.replaceAll(RegExp(r'[^\w\s\-.,()/]'), '').trim();
-    final major = (currentAmountMinor / 100).toStringAsFixed(2);
-    final query = 'Cheaper alternatives for $safeTitle under $currency $major';
-
-    try {
-      final nativeRes = await _channel.invokeMapMethod<String, dynamic>(
-        'findCheaperOptionsGrounded',
-        {
-          'productTitle': safeTitle,
-          'currency': currency,
-          'currentAmountMinor': currentAmountMinor,
-        },
-      );
-      if (nativeRes != null && (nativeRes['summaryText'] as String?)?.isNotEmpty == true) {
-        final rawSources = (nativeRes['sources'] as List<dynamic>? ?? []);
-        final sources = rawSources
-            .map((s) => SearchSourceLink(
-                  title: (s['title'] as String?) ?? 'Source',
-                  uri: (s['uri'] as String?) ?? '',
-                ))
-            .where((s) => s.uri.isNotEmpty)
-            .toList();
-        return OnlineAlternativesResult(
-          query: query,
-          summaryText: nativeRes['summaryText'] as String,
-          sources: sources,
-          searchSuggestionsHtml: nativeRes['searchSuggestionsHtml'] as String?,
-          modelName: (nativeRes['modelName'] as String?) ?? cloudModelName,
-        );
-      }
-    } catch (_) {
-      // Try Dart firebase_ai Google Search grounding fallback
-    }
-
-    if (enableFlutterCloudGrounding) {
-      try {
-        final ai = FirebaseAI.googleAI();
-        final model = ai.generativeModel(
-          model: cloudModelName,
-          tools: [Tool.googleSearch()],
-          generationConfig: GenerationConfig(
-            temperature: 0.2,
-            maxOutputTokens: 1024,
-          ),
-        );
-        final response = await model.generateContent([
-          Content.text(
-            'Find 2-3 realistic cheaper alternatives for "$safeTitle" compared to $currency $major. Use one short line per option. Include the price when available. Skip the introduction and recap.',
-          ),
-        ]);
-        final gm = response.candidates.isNotEmpty
-            ? response.candidates.first.groundingMetadata
-            : null;
-        final sources = <SearchSourceLink>[];
-        for (final chunk in gm?.groundingChunks ?? const []) {
-          final web = chunk.web;
-          if (web != null && web.uri != null && web.uri!.isNotEmpty) {
-            sources.add(SearchSourceLink(
-              title: web.title ?? web.uri!,
-              uri: web.uri!,
-            ));
-          }
-        }
-        return OnlineAlternativesResult(
-          query: query,
-          summaryText: response.text ?? 'No lower prices found.',
-          sources: sources,
-          searchSuggestionsHtml: gm?.searchEntryPoint?.renderedContent,
-          modelName: cloudModelName,
-        );
-      } catch (_) {
-        return OnlineAlternativesResult(
-          query: query,
-          summaryText: '',
-          sources: const [],
-          errorMessage: 'Couldn’t search for prices. Try again.',
-        );
-      }
-    }
-
-    return OnlineAlternativesResult(
-      query: query,
-      summaryText: '',
-      sources: const [],
-      errorMessage: 'Online search is unavailable right now.',
-    );
-  }
+  }) => searchGroundedLowerPrices(
+    productTitle: productTitle,
+    currency: currency,
+    currentAmountMinor: currentAmountMinor,
+    enabled: enableFlutterCloudGrounding,
+    modelName: AiModelConfig.model(AiModelConfig.searchKey),
+  );
 
   @override
   Future<({String? text, String? imagePath})?> consumePendingSharedContent() async {

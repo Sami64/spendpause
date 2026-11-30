@@ -4,7 +4,7 @@ import {
   getDeviceModelReadiness,
   verifyAppCheckToken,
 } from '../ai/hybridAiService';
-import { calculateBudgetImpact } from '../core/budgetMath';
+import { estimateCheckoutImpact } from '../core/budgetEstimate';
 import { normalizeCurrencyCode } from '../core/money';
 import { ONBOARDING_COMPLETE_KEY } from '../core/onboarding';
 import { needsSearchProduct } from '../core/priceSearch';
@@ -38,22 +38,31 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   }
 });
 
-async function injectIntoTab(tabId: number, url: string): Promise<void> {
-  if (!url.startsWith('http://') && !url.startsWith('https://')) return;
+async function injectIntoTab(tabId: number, url: string, manual = false): Promise<boolean> {
+  if (!url.startsWith('http://') && !url.startsWith('https://')) return false;
   try {
     const origin = new URL(url).origin;
     const enabled = await isOriginEnabled(origin);
-    if (!enabled) return;
+    if (!enabled) return false;
     if (!origin.startsWith('http://localhost') && !origin.startsWith('http://127.0.0.1')) {
       const hasPerm = await chrome.permissions.contains({ origins: [`${origin}/*`] });
-      if (!hasPerm) return;
+      if (!hasPerm) return false;
     }
     await chrome.scripting.executeScript({
-      target: { tabId, allFrames: true },
+      target: { tabId, allFrames: !manual },
       files: ['content.js'],
     });
+    if (manual) {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => (window as Window & {
+          __SPENDPAUSE_EVALUATE__?: (force: boolean) => Promise<void>;
+        }).__SPENDPAUSE_EVALUATE__?.(true),
+      });
+    }
+    return true;
   } catch {
-    // Ignore restricted chrome:// or cross-origin sandboxed frames
+    return false;
   }
 }
 
@@ -102,10 +111,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case 'INJECT_ACTIVE_TAB': {
           const tabId = Number(message.tabId);
           const url = String(message.url || '');
-          if (Number.isFinite(tabId) && url) {
-            await injectIntoTab(tabId, url);
-          }
-          sendResponse({ ok: true });
+          const ok = Number.isFinite(tabId) && Boolean(url)
+            && await injectIntoTab(tabId, url, message.manual === true);
+          sendResponse({ ok });
           return;
         }
 
@@ -132,8 +140,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               : parsed.amountMinor;
 
           const impact =
-            effectiveAmountMinor !== null
-              ? calculateBudgetImpact({
+            effectiveAmountMinor !== null && !parsed.needsManualTotal
+              ? await estimateCheckoutImpact({
                   summary,
                   purchaseAmountMinor: effectiveAmountMinor,
                   purchaseCurrency: parsed.currency,
@@ -141,12 +149,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 })
               : null;
 
-          // Broadcast live checkout result to the Side Panel immediately
-          if (sender.tab?.id !== undefined) {
+          // Keep the side panel in sync when a new check replaces an earlier result.
+          const pageUrl = message.pageUrl || sender.tab?.url || '';
+          if (sender.tab?.id !== undefined && parsed.isCheckout === false && message.manual !== true) {
+            const { spendpause_live_checkout: previous } =
+              await chrome.storage.local.get('spendpause_live_checkout');
+            if (previous?.tabId === sender.tab.id && previous.url === pageUrl) {
+              await chrome.storage.local.remove('spendpause_live_checkout');
+            }
+          } else if (sender.tab?.id !== undefined) {
             await chrome.storage.local.set({
               spendpause_live_checkout: {
                 tabId: sender.tab.id,
-                url: message.pageUrl || sender.tab.url || '',
+                url: pageUrl,
                 checkedAt: new Date().toISOString(),
                 parsed,
                 impact,
@@ -165,7 +180,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const currency = String(message.currency || 'GHS');
           const suggestedCategory = String(message.suggestedCategory || 'Shopping');
 
-          const impact = calculateBudgetImpact({
+          const impact = await estimateCheckoutImpact({
             summary,
             purchaseAmountMinor: amountMinor,
             purchaseCurrency: currency,
@@ -175,7 +190,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           if (sender.tab?.id !== undefined) {
             const stored = await chrome.storage.local.get('spendpause_live_checkout');
             const prev = stored.spendpause_live_checkout as Record<string, any> | undefined;
-            if (prev && prev.tabId === sender.tab.id && prev.parsed) {
+            if (prev && prev.tabId === sender.tab.id && prev.url === message.pageUrl && prev.parsed) {
               await chrome.storage.local.set({
                 spendpause_live_checkout: {
                   ...prev,
@@ -187,6 +202,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     needsManualTotal: false,
                     inferenceSource: 'MANUAL',
                     sourceLabel: 'Entered manually',
+                    modelName: null,
+                    fallbackReason: undefined,
                   },
                   impact,
                 },

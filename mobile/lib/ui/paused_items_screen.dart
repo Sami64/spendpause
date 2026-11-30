@@ -3,14 +3,16 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/purchase_coach.dart';
 import '../data/spendpause_controller.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
 import 'check_purchase_screen.dart';
+import 'purchase_coach_screen.dart';
 
 enum _PausedFilter { all, waiting, bought }
 
-enum _PausedOverflowAction { setAside, findCheaper, dismiss }
+enum _PausedOverflowAction { setAside, findCheaper, coach, dismiss }
 
 /// Parses potentially pipe-delimited category strings (e.g. `Groceries|Shopping|...`)
 /// into a single clean uppercase pill label.
@@ -105,10 +107,16 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
 
   Future<void> _markBought(PausedPurchase item) async {
     HapticFeedback.mediumImpact();
-    await widget.controller.updatePausedItemStatus(
-      item: item,
-      status: PausedItemStatus.bought,
-    );
+    try {
+      await widget.controller.updatePausedItemStatus(
+        item: item,
+        status: PausedItemStatus.bought,
+      );
+    } on StateError catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
+    }
   }
 
   Future<void> _dismissItem(PausedPurchase item) async {
@@ -154,6 +162,20 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
         await _showGoalDialog(item);
       case _PausedOverflowAction.findCheaper:
         await _searchForItem(item);
+      case _PausedOverflowAction.coach:
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PurchaseCoachScreen(
+              facts: PurchaseCoachFacts(
+                controller: widget.controller,
+                amountMinor: item.amountMinor,
+                currency: item.currency.toUpperCase(),
+                category: item.category,
+                selectedPausedId: item.id,
+              ),
+            ),
+          ),
+        );
       case _PausedOverflowAction.dismiss:
         await _dismissItem(item);
     }
@@ -276,8 +298,9 @@ class _PausedItemsScreenState extends State<PausedItemsScreen> {
                       HapticFeedback.lightImpact();
                       Navigator.of(context).push<void>(
                         MaterialPageRoute(
-                          builder: (_) =>
-                              CheckPurchaseScreen(controller: widget.controller),
+                          builder: (_) => CheckPurchaseScreen(
+                            controller: widget.controller,
+                          ),
                         ),
                       );
                     },
@@ -514,7 +537,10 @@ class _PausedPurchaseCard extends StatelessWidget {
                       color: palette.elevated,
                       shape: ContinuousRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
-                        side: BorderSide(color: palette.specularBorder, width: 1),
+                        side: BorderSide(
+                          color: palette.specularBorder,
+                          width: 1,
+                        ),
                       ),
                     ),
                     child: Text(
@@ -935,6 +961,16 @@ class _PausedOverflowSheet extends StatelessWidget {
             },
           ),
           const SizedBox(height: 8),
+          if (item.status == PausedItemStatus.waiting &&
+              item.amountMinor > 0) ...[
+            _SheetActionTile(
+              icon: Icons.chat_bubble_outline,
+              label: 'Ask before you buy',
+              palette: palette,
+              onTap: () => Navigator.pop(context, _PausedOverflowAction.coach),
+            ),
+            const SizedBox(height: 8),
+          ],
           _SheetActionTile(
             key: Key('sheet_dismiss_${item.id}'),
             icon: Icons.close_rounded,
@@ -985,7 +1021,11 @@ class _SheetActionTile extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
           child: Row(
             children: [
-              Icon(icon, size: 20, color: destructive ? errorColor : palette.mint),
+              Icon(
+                icon,
+                size: 20,
+                color: destructive ? errorColor : palette.mint,
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
@@ -1142,10 +1182,7 @@ class _EmptyPausedState extends StatelessWidget {
         'No bought items yet',
         'Items you mark as bought will appear here.',
       ),
-      _ => (
-        'Nothing on hold',
-        'Tap “Wait 24 hours” to put a purchase here.',
-      ),
+      _ => ('Nothing on hold', 'Tap “Wait 24 hours” to put a purchase here.'),
     };
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
@@ -1235,7 +1272,9 @@ class _SetAsideDialogState extends State<_SetAsideDialog> {
         key: const Key('set_aside_amount_field'),
         controller: _ctrl,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: InputDecoration(labelText: 'Amount (${widget.item.currency})'),
+        decoration: InputDecoration(
+          labelText: 'Amount (${widget.item.currency})',
+        ),
       ),
       actions: [
         TextButton(

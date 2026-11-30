@@ -220,7 +220,7 @@ void main() {
       await enter(const Key('check_product_field'), 'Wireless earbuds');
       await enter(const Key('check_amount_field'), '100');
       expect(
-        find.text('On-device first · Cloud fallback allowed'),
+        find.text('On-device only'),
         findsOneWidget,
       );
       final preview = find.byKey(const Key('run_purchase_check_btn'));

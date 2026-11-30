@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../data/purchase_coach.dart';
 import '../data/spendpause_controller.dart';
 import '../domain/models.dart';
 import '../domain/money.dart';
+import '../domain/receipt_text_validation.dart';
+import 'purchase_coach_screen.dart';
 import 'spend_style.dart';
 
 class CheckPurchaseScreen extends StatefulWidget {
@@ -22,6 +25,7 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
   final _manualTotalCtrl = TextEditingController();
 
   PurchaseCheckResult? _result;
+  ({String from, String to, double rate})? _projectionRate;
   OnlineAlternativesResult? _searchResult;
   String? _imagePath;
   bool _checking = false;
@@ -117,8 +121,15 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
         imageQuality: 85,
       );
       if (file == null) return;
-      setState(() => _imagePath = file.path);
-      await _runCheck();
+      if (!mounted) return;
+      _productCtrl.clear();
+      _manualTotalCtrl.clear();
+      _summaryCtrl.clear();
+      setState(() {
+        _imagePath = file.path;
+        _result = null;
+      });
+      await _runCheck(photoPath: file.path);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -130,7 +141,38 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
     }
   }
 
-  Future<void> _runCheck() async {
+  Future<void> _retryCheckoutPhotoInCloud() async {
+    final photoPath = _imagePath;
+    if (photoPath == null || _checking) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Send this checkout photo to cloud AI?'),
+        content: const Text(
+          'Gemini will process the same photo online. It may include billing '
+          'details. This permission applies only to this photo.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Retry with cloud AI'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || _imagePath != photoPath) return;
+    await _runCheck(photoPath: photoPath, retryPhotoInCloud: true);
+  }
+
+  Future<void> _runCheck({
+    String? photoPath,
+    bool retryPhotoInCloud = false,
+  }) async {
+    final previousTitle = _result?.productTitle;
     setState(() {
       _checking = true;
       _pauseBanner = null;
@@ -140,7 +182,7 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
     FocusManager.instance.primaryFocus?.unfocus();
     final parsedManual = Money.parse(
       _manualTotalCtrl.text,
-      fallbackCurrency: widget.controller.primaryCurrency,
+      fallbackCurrency: _result?.currency ?? widget.controller.primaryCurrency,
     );
 
     try {
@@ -156,16 +198,26 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
             : _summaryCtrl.text.trim(),
         currency: parsedManual?.currency ?? widget.controller.primaryCurrency,
         totalMinor: parsedManual?.amountMinor,
-        imagePath: _imagePath,
+        imagePath: photoPath,
+        retryPhotoInCloud: retryPhotoInCloud,
       );
 
+      final base = widget.controller.primaryCurrency;
+      final rate = res.currency == base || res.amountMinor == null
+          ? null
+          : await widget.controller.exchangeRates.rate(res.currency, base);
       if (!mounted) return;
       setState(() {
         _result = res;
+        _projectionRate = rate == null
+            ? null
+            : (from: res.currency, to: base, rate: rate);
         if (res.extractedText != null && res.extractedText!.isNotEmpty) {
           _summaryCtrl.text = res.extractedText!;
         }
-        if (_productCtrl.text.trim().isEmpty &&
+        final currentTitle = _productCtrl.text.trim();
+        if ((currentTitle.isEmpty ||
+                (retryPhotoInCloud && currentTitle == previousTitle)) &&
             res.productTitle.isNotEmpty &&
             res.productTitle != 'Purchase check' &&
             res.productTitle != 'Receipt entry') {
@@ -173,6 +225,12 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
         }
         if (res.amountMinor != null) {
           _manualTotalCtrl.text = (res.amountMinor! / 100).toStringAsFixed(2);
+        }
+        if (photoPath == null ||
+            (res.amountMinor != null &&
+                res.productTitle.isNotEmpty &&
+                res.errorMessage == null)) {
+          _imagePath = null;
         }
         _checking = false;
       });
@@ -191,25 +249,36 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
 
   Future<void> _findCheaperOption() async {
     final res = _result;
-    final amount =
-        res?.amountMinor ??
-        Money.parse(
-          _manualTotalCtrl.text,
-          fallbackCurrency: widget.controller.primaryCurrency,
-        )?.amountMinor ??
-        0;
-    final title = res?.productTitle ?? _productCtrl.text.trim();
-    if (title.isEmpty) return;
+    final manual = Money.parse(
+      _manualTotalCtrl.text,
+      fallbackCurrency: res?.currency ?? widget.controller.primaryCurrency,
+    );
+    final amount = manual?.amountMinor ?? res?.amountMinor;
+    final title = _productCtrl.text.trim();
+    if (amount == null || !canSearchLowerPrice(title, amount)) return;
 
     setState(() => _searching = true);
     final online = await widget.controller.ai.findCheaperOptions(
       productTitle: title,
-      currency: res?.currency ?? widget.controller.primaryCurrency,
+      currency:
+          manual?.currency ??
+          res?.currency ??
+          widget.controller.primaryCurrency,
       currentAmountMinor: amount,
     );
     if (!mounted) return;
     setState(() {
-      _searchResult = online;
+      if (identical(res, _result) &&
+          !_checking &&
+          title == _productCtrl.text.trim() &&
+          manual ==
+              Money.parse(
+                _manualTotalCtrl.text,
+                fallbackCurrency:
+                    res?.currency ?? widget.controller.primaryCurrency,
+              )) {
+        _searchResult = online;
+      }
       _searching = false;
     });
   }
@@ -254,12 +323,25 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
         res?.currency ??
         widget.controller.primaryCurrency;
 
-    final trackedMinor = widget.controller.trackedTotalsByCurrency[currency];
+    final projectionRate = _projectionRate;
+    final baseCurrency = widget.controller.primaryCurrency;
+    final totals = widget.controller.trackedTotalsByCurrency;
+    final hasEstimate =
+        projectionRate != null &&
+        projectionRate.from == currency &&
+        projectionRate.to == baseCurrency &&
+        effectiveMinor != null;
+    final budgetCurrency = hasEstimate ? baseCurrency : currency;
+    final budgetAmount = hasEstimate
+        ? (effectiveMinor * projectionRate.rate).round()
+        : effectiveMinor;
+    final trackedMinor = totals[budgetCurrency];
     final projectedAfterPurchase =
-        (trackedMinor != null && effectiveMinor != null)
-        ? trackedMinor - effectiveMinor
+        (trackedMinor != null && budgetAmount != null)
+        ? trackedMinor - budgetAmount
         : null;
-    final upcomingBillsMinor = widget.controller.primaryCurrency == currency
+    final upcomingBillsMinor =
+        widget.controller.primaryCurrency == budgetCurrency
         ? widget.controller.primaryUpcomingBillsMinor
         : 0;
     final projectedAfterBills =
@@ -274,7 +356,8 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
                 (s) =>
                     s.limit.category.toLowerCase() ==
                         res.suggestedCategory.toLowerCase() &&
-                    s.limit.currency.toUpperCase() == currency.toUpperCase(),
+                    s.limit.currency.toUpperCase() ==
+                        budgetCurrency.toUpperCase(),
               )
               .firstOrNull
         : null;
@@ -290,12 +373,14 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
               TextField(
                 key: const Key('check_product_field'),
                 controller: _productCtrl,
+                onChanged: (_) => setState(() => _searchResult = null),
                 textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(labelText: 'Item'),
               ),
               TextField(
                 key: const Key('check_amount_field'),
                 controller: _manualTotalCtrl,
+                onChanged: (_) => setState(() => _searchResult = null),
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
@@ -310,12 +395,12 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
           SpendNote(
             _imagePath == null
                 ? _textAiMode
-                : 'On-device only · Checkout photo stays on this device',
+                : 'Checkout photo · Cloud AI requires your approval',
           ),
           const SizedBox(height: 12),
           FilledButton(
             key: const Key('run_purchase_check_btn'),
-            onPressed: _checking ? null : _runCheck,
+            onPressed: _checking ? null : () => _runCheck(),
             child: Text(_checking ? 'Checking…' : 'Check price'),
           ),
           TextButton.icon(
@@ -347,7 +432,9 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        res.productTitle,
+                        res.productTitle.isEmpty
+                            ? 'Purchase check'
+                            : res.productTitle,
                         style: Theme.of(context).textTheme.titleMedium
                             ?.copyWith(fontWeight: FontWeight.bold),
                       ),
@@ -386,9 +473,22 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
                             ),
                           ),
                         ),
+                      if (_imagePath != null)
+                        OutlinedButton.icon(
+                          onPressed: _checking
+                              ? null
+                              : _retryCheckoutPhotoInCloud,
+                          icon: const Icon(Icons.cloud_outlined),
+                          label: const Text('Retry with cloud AI'),
+                        ),
+                      if (hasEstimate && budgetAmount != null)
+                        SpendNote(
+                          '${Money.format(effectiveMinor, currency: currency)}'
+                          ' · Estimated ${Money.format(budgetAmount, currency: budgetCurrency)}',
+                        ),
                       if (projectedAfterPurchase != null)
                         Text(
-                          '${Money.format(projectedAfterPurchase, currency: currency)} after purchase',
+                          '${Money.format(projectedAfterPurchase, currency: budgetCurrency)} after purchase',
                           key: const Key('projected_after_purchase_text'),
                           style: Theme.of(context).textTheme.headlineSmall
                               ?.copyWith(
@@ -407,12 +507,12 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
                         ),
                       if (trackedMinor != null)
                         Text(
-                          '${Money.format(trackedMinor, currency: currency)} tracked now',
+                          '${Money.format(trackedMinor, currency: budgetCurrency)} tracked now',
                         ),
                       if (projectedAfterBills != null) ...[
                         const SizedBox(height: 4),
                         Text(
-                          '${Money.format(projectedAfterBills, currency: currency)} after bills',
+                          '${Money.format(projectedAfterBills, currency: budgetCurrency)} after bills',
                           style: TextStyle(
                             color: projectedAfterBills < 0
                                 ? Theme.of(context).colorScheme.error
@@ -421,19 +521,19 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
                           ),
                         ),
                       ],
-                      if (matchedLimit != null && effectiveMinor != null) ...[
+                      if (matchedLimit != null && budgetAmount != null) ...[
                         const SizedBox(height: 8),
                         Builder(
                           builder: (_) {
                             final over = matchedLimit.projectedOverBy(
-                              effectiveMinor,
+                              budgetAmount,
                             );
                             final remAfter = matchedLimit
-                                .projectedRemainingAfter(effectiveMinor);
+                                .projectedRemainingAfter(budgetAmount);
                             return Text(
                               over > 0
-                                  ? '${Money.format(over, currency: currency)} over your ${matchedLimit.limit.category} limit.'
-                                  : '${Money.format(remAfter, currency: currency)} left for ${matchedLimit.limit.category}.',
+                                  ? '${Money.format(over, currency: budgetCurrency)} over your ${matchedLimit.limit.category} limit.'
+                                  : '${Money.format(remAfter, currency: budgetCurrency)} left for ${matchedLimit.limit.category}.',
                               style: TextStyle(
                                 color: over > 0
                                     ? Theme.of(context).colorScheme.error
@@ -454,6 +554,13 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
                           ),
                         ),
                       ],
+                      if (!canSearchLowerPrice(
+                        _productCtrl.text,
+                        effectiveMinor,
+                      ))
+                        const SpendNote(
+                          'Enter the item name and total to search online.',
+                        ),
                       const SizedBox(height: 12),
                       Wrap(
                         spacing: 8,
@@ -468,9 +575,39 @@ class _CheckPurchaseScreenState extends State<CheckPurchaseScreen> {
                             onPressed: () => Navigator.pop(context),
                             child: const Text('Done'),
                           ),
+                          if (budgetAmount != null && budgetAmount > 0)
+                            OutlinedButton.icon(
+                              onPressed: _checking
+                                  ? null
+                                  : () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) => PurchaseCoachScreen(
+                                            facts: PurchaseCoachFacts(
+                                              controller: widget.controller,
+                                              amountMinor: budgetAmount,
+                                              currency: budgetCurrency,
+                                              category: res.suggestedCategory,
+                                              isEstimate: hasEstimate,
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                              icon: const Icon(Icons.chat_bubble_outline),
+                              label: const Text('Ask before you buy'),
+                            ),
                           OutlinedButton.icon(
                             key: const Key('find_cheaper_btn'),
-                            onPressed: _searching ? null : _findCheaperOption,
+                            onPressed:
+                                _searching ||
+                                    _checking ||
+                                    !canSearchLowerPrice(
+                                      _productCtrl.text,
+                                      effectiveMinor,
+                                    )
+                                ? null
+                                : _findCheaperOption,
                             icon: const Icon(Icons.search),
                             label: Text(
                               _searching

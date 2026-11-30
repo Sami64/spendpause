@@ -31,11 +31,11 @@ Future<Map<String, dynamic>?> interpretReceiptPhotoInCloud(
   final response = await model.generateContent([
     Content.multi([
       TextPart(
-        'Read this receipt or payment alert. Set isReceipt to false for '
+        'Read this receipt, checkout, price tag, or payment alert. Set isReceipt to false for '
         'unrelated images. Use the item or subscription name for a single '
         'purchase, otherwise the seller name. Ignore customer names, addresses '
         'and identifiers. Return null for uncertain fields. Use the amount '
-        'paid or final total in integer minor units, ignoring subtotals, '
+        'paid, final total, or displayed price on a single price tag in integer minor units. Ignore subtotals, '
         'line-item prices and balances. Return a three-letter currency code. '
         'Use $fallbackCurrency only if the receipt gives no currency. '
         'Categorize using Groceries, Shopping, Transport, Dining, '

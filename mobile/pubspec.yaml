@@ -23,6 +23,7 @@ dependencies:
   image_picker: ^1.2.4
   shared_preferences: ^2.5.6
   crypto: ^3.0.8
+  firebase_remote_config: ^6.7.1
 
 dev_dependencies:
   flutter_test:

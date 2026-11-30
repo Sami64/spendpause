@@ -55,6 +55,7 @@ export interface SanitizedCheckoutPayload {
 }
 
 export interface ParsedPurchaseCheck {
+  isCheckout?: boolean;
   productTitle: string;
   merchantName: string;
   amountMinor: number | null;
@@ -84,6 +85,7 @@ export interface BudgetImpactProjection {
   staleReason: string | null;
   lastUpdatedAt: string | null;
   currencyMismatch: boolean;
+  conversionEstimated?: boolean;
   currentTrackedMinor: number | null;
   projectedAfterPurchaseMinor: number | null;
   projectedAfterBillsAndPurchaseMinor: number | null;

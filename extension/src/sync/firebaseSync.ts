@@ -40,7 +40,7 @@ export async function getPreferences(): Promise<ExtensionPreferences> {
   const stored = await chrome.storage.local.get(STORAGE_KEYS.PREFS);
   const raw = stored[STORAGE_KEYS.PREFS] as Partial<ExtensionPreferences> | undefined;
   return {
-    cloudFallbackOptIn: raw?.cloudFallbackOptIn ?? true,
+    cloudFallbackOptIn: raw?.cloudFallbackOptIn ?? false,
     enabledOrigins: Array.isArray(raw?.enabledOrigins)
       ? raw.enabledOrigins
       : ['http://localhost', 'http://127.0.0.1'],

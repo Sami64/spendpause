@@ -30,7 +30,18 @@ class BillsLimitsScreen extends StatelessWidget {
       return;
     }
 
-    var accountId = controller.accounts.first.id;
+    var accountId =
+        (controller.accounts
+                    .where(
+                      (account) =>
+                          account.currency.toUpperCase() ==
+                          bill.currency.toUpperCase(),
+                    )
+                    .firstOrNull ??
+                controller.accounts.first)
+            .id;
+    String? paymentError;
+    var paying = false;
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -45,6 +56,11 @@ class BillsLimitsScreen extends StatelessWidget {
                 '${Money.format(bill.amountMinor, currency: bill.currency)} due',
               ),
               const SizedBox(height: 12),
+              if (paymentError case final error?)
+                Text(
+                  error,
+                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                ),
               DropdownButtonFormField<String>(
                 initialValue: accountId,
                 decoration: const InputDecoration(labelText: 'Paid from'),
@@ -64,11 +80,28 @@ class BillsLimitsScreen extends StatelessWidget {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () async {
-                await controller.markBillPaid(bill: bill, accountId: accountId);
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-              child: const Text('Mark as paid'),
+              onPressed: paying
+                  ? null
+                  : () async {
+                      setModalState(() {
+                        paying = true;
+                        paymentError = null;
+                      });
+                      try {
+                        await controller.markBillPaid(
+                          bill: bill,
+                          accountId: accountId,
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      } on StateError catch (error) {
+                        if (!ctx.mounted) return;
+                        setModalState(() {
+                          paymentError = error.message;
+                          paying = false;
+                        });
+                      }
+                    },
+              child: Text(paying ? 'Saving…' : 'Mark as paid'),
             ),
           ],
         ),
