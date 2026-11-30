@@ -45,8 +45,9 @@ Firebase App Check is enforced for Firebase AI Logic. **Never commit App Check d
 - Keep debug APKs containing a reusable token private.
 
 ### iOS (Debug Build)
-- `AppDelegate.swift` sets `AppCheckDebugProviderFactory()` before `FirebaseApp.configure()` in `#if DEBUG` builds and `AppAttestProviderFactory` in release builds.
-- Add `-FIRDebugEnabled` to the Xcode Run scheme, copy the printed UUID from the Xcode console, and register it under **App Check > Apps > iOS app > Manage debug tokens**.
+- Register a token under **App Check > Apps > iOS app > Manage debug tokens** and set `iosDebugToken` in the gitignored `firebase/debug-tokens.local.json`. Rebuild the iOS debug app to pick it up.
+- An explicit `SPENDPAUSE_APP_CHECK_DEBUG_TOKEN` Dart define takes precedence in Flutter. With neither value set, the debug provider uses its existing generated token.
+- Xcode includes the local JSON token only in the Runner debug bundle. Keep debug builds containing a reusable token private.
 
 ## 4. Reproducible Deployment Commands
 ```bash

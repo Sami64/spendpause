@@ -31,10 +31,24 @@ final class SpendPauseAiAdapter {
 
   private var appCheckConfigured = false
 
+  func bundledAppCheckDebugToken() -> String? {
+    #if DEBUG
+    guard let url = Bundle.main.url(forResource: "SpendPauseAppCheckDebugToken", withExtension: "txt"),
+          let token = try? String(contentsOf: url, encoding: .utf8),
+          !token.isEmpty else { return nil }
+    return token
+    #else
+    return nil
+    #endif
+  }
+
   func configureAppCheckBeforeFirebase() {
     guard !appCheckConfigured else { return }
     #if canImport(FirebaseAppCheck)
     #if DEBUG || SPENDPAUSE_APP_CHECK_DEBUG
+    if let token = bundledAppCheckDebugToken() {
+      setenv("FIRAAppCheckDebugToken", token, 1)
+    }
     let providerFactory = AppCheckDebugProviderFactory()
     #else
     let providerFactory = AppAttestProviderFactory()
@@ -423,6 +437,9 @@ final class SpendPauseAiAdapter {
       }
 
       switch call.method {
+      case "getIOSAppCheckDebugToken":
+        result(self.aiAdapter.bundledAppCheckDebugToken())
+
       case "getDiagnostics":
         result(self.aiAdapter.getDiagnostics())
 

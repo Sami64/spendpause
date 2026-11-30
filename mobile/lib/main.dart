@@ -37,14 +37,18 @@ Future<SpendPauseController> _loadSpendPause() async {
         ? await const MethodChannel('com.spendpause.app/ai_logic')
               .invokeMethod<String>('getAndroidAppCheckDebugToken')
         : null;
+    final iosDebugToken = appCheckDebugToken.isNotEmpty
+        ? appCheckDebugToken
+        : kDebugMode && defaultTargetPlatform == TargetPlatform.iOS
+        ? await const MethodChannel('com.spendpause.app/ai_logic')
+              .invokeMethod<String>('getIOSAppCheckDebugToken')
+        : null;
     await FirebaseAppCheck.instance.activate(
       providerAndroid: kDebugMode
           ? AndroidDebugProvider(debugToken: androidDebugToken)
           : const AndroidPlayIntegrityProvider(),
       providerApple: useAppCheckDebug
-          ? const AppleDebugProvider(
-              debugToken: appCheckDebugToken == '' ? null : appCheckDebugToken,
-            )
+          ? AppleDebugProvider(debugToken: iosDebugToken)
           : const AppleAppAttestProvider(),
     );
     appCheckConfigured = true;
